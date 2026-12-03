@@ -53,7 +53,7 @@
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "ts-ebml": "3.0.2",
-    "vite": "6.4.3",
+    "vite": "6.4.6",
     "web-push": "^3.6.7"
   },
   "devDependencies": {
@@ -67,5 +67,8 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.7.0",
     "typescript": "^6.0.3"
+  },
+  "overrides": {
+    "tar": "^8.1.2"
   }
 }
