@@ -17,8 +17,26 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Signature de publication Google Play : lue uniquement depuis des
+    // variables d’environnement (secrets GitHub en CI). Aucune clé ni aucun
+    // mot de passe ne se trouve dans le dépôt.
+    def uploadKeystorePath = System.getenv("ANDROID_KEYSTORE_FILE")
+    def hasUploadKeystore = uploadKeystorePath && file(uploadKeystorePath).exists()
+    signingConfigs {
+        if (hasUploadKeystore) {
+            upload {
+                storeFile file(uploadKeystorePath)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
+            if (hasUploadKeystore) {
+                signingConfig signingConfigs.upload
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

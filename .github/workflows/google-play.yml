@@ -1,0 +1,132 @@
+name: Publier sur Google Play
+
+# Construit l’AAB Android signé avec la clé d’envoi (upload key) et l’envoie
+# sur la piste « Test interne » de la Google Play Console. Déclenchement
+# manuel depuis main uniquement ; aucune clé ni aucun mot de passe dans le dépôt.
+on:
+  workflow_dispatch:
+    inputs:
+      track:
+        description: "Piste Google Play"
+        required: true
+        default: internal
+        type: choice
+        options:
+          - internal
+          - alpha
+          - beta
+      status:
+        description: "État de la version (draft tant que l’app n’a jamais été publiée)"
+        required: true
+        default: draft
+        type: choice
+        options:
+          - draft
+          - completed
+
+permissions:
+  contents: read
+
+concurrency:
+  group: google-play
+  cancel-in-progress: false
+
+jobs:
+  build-and-upload:
+    name: Construire et envoyer l’app Android
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: google-play
+    timeout-minutes: 40
+    env:
+      ANDROID_PACKAGE_NAME: fr.secretclubhouse.app
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+
+    steps:
+      - name: Récupérer main
+        uses: actions/checkout@v4
+
+      - name: Vérifier les secrets Google Play
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          for variable in \
+            ANDROID_KEYSTORE_BASE64 \
+            ANDROID_KEYSTORE_PASSWORD \
+            ANDROID_KEY_ALIAS \
+            ANDROID_KEY_PASSWORD \
+            GOOGLE_SERVICES_JSON_BASE64 \
+            GOOGLE_PLAY_SERVICE_ACCOUNT_JSON; do
+            if [[ -z "${!variable:-}" ]]; then missing+=("$variable"); fi
+          done
+          if (( ${#missing[@]} )); then
+            printf 'Configuration Google Play manquante : %s\n' "${missing[*]}" >&2
+            exit 1
+          fi
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.0
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Construire le client web et synchroniser Android
+        run: |
+          npm run build
+          npm run mobile:prepare
+          npx cap sync android
+
+      - name: Installer Java pour Android
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Restaurer la clé d’envoi et Firebase
+        shell: bash
+        run: |
+          set -euo pipefail
+          keystore_path="$RUNNER_TEMP/upload-keystore.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+          printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+          echo "ANDROID_KEYSTORE_FILE=$keystore_path" >> "$GITHUB_ENV"
+
+      - name: Construire l’AAB signé
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew bundleRelease --no-daemon --console=plain
+
+      - name: Vérifier la signature de l’AAB
+        shell: bash
+        run: |
+          set -euo pipefail
+          aab=android/app/build/outputs/bundle/release/app-release.aab
+          test -s "$aab"
+          jarsigner -verify "$aab" > /dev/null
+          echo "AAB signé : $(du -h "$aab" | cut -f1)"
+
+      - name: Envoyer sur Google Play
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: fr.secretclubhouse.app
+          releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
+          track: ${{ inputs.track }}
+          status: ${{ inputs.status }}
+
+      - name: Effacer les fichiers sensibles
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/upload-keystore.jks" android/app/google-services.json
