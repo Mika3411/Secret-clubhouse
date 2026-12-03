@@ -147,8 +147,11 @@ test("les routes applicatives protègent la connexion et la présence", async (t
           password: "MotDePasseEnfant!",
         }),
       });
-      assert.equal(response.status, attempt === 5 ? 429 : 401);
-      await response.body.cancel();
+      // Un identifiant de contact est refusé avant toute recherche ou tout
+      // compteur : il ne peut ni authentifier ni verrouiller un pseudo.
+      assert.equal(response.status, 400);
+      const refusal = await response.json();
+      assert.equal(refusal.contactIdLogin, true);
     }
 
     const validResponse = await fetch(`${baseUrl}/api/auth/login`, {
@@ -169,14 +172,7 @@ test("les routes applicatives protègent la connexion et la présence", async (t
     assert.equal(payload.account.schedule.timeZone, "Europe/Paris");
     assert.equal(typeof payload.token, "string");
     assert.equal(contactIdLookups, 0);
-    assert.deepEqual(usernameLookups, [
-      "sc.333.444.555",
-      "sc.333.444.555",
-      "sc.333.444.555",
-      "sc.333.444.555",
-      "sc.333.444.555",
-      "lina.club",
-    ]);
+    assert.deepEqual(usernameLookups, ["lina.club"]);
   });
 
   await t.test("bloque une identité après cinq échecs sans continuer à lire le compte", async () => {
@@ -580,8 +576,20 @@ test("les routes applicatives protègent la connexion et la présence", async (t
         && statement.includes("family_trusted_adult_children")) {
         return queryResult();
       }
+      // Fermeture par défaut d’une conversation enfant–proche non enregistrée :
+      // aucun proche autorisé n’est membre de cette conversation parent–enfant.
+      if (statement.includes("from conversation_members adult_member")
+        && statement.includes("adult.role='relative'")) {
+        assert.deepEqual(params, [conversationId]);
+        return queryResult();
+      }
       if (statement.includes("from conversation_members member join accounts account")) {
         assert.deepEqual(params, [conversationId]);
+        return queryResult();
+      }
+      // Aucun participant n’est sous limitation RGPD ni bloqué dans ce scénario.
+      if (statement.includes("from conversation_members restricted_member")
+      || statement.startsWith("select 1 from account_blocks block join conversation_members blocker_member")) {
         return queryResult();
       }
       throw new Error(`Requête SQL inattendue pendant le test du message vocal : ${statement}`);
@@ -819,6 +827,64 @@ test("les routes applicatives protègent la connexion et la présence", async (t
     assert.equal(updateCount, 1);
   });
 
+  await t.test("renvoie le score victoires/défaites par adversaire à partir des parties terminées", async () => {
+    const viewerId = "12345678-1234-4234-8234-123456789012";
+    let scoreParams = null;
+    pool.query = async (sql, params = []) => {
+      const statement = String(sql).replace(/\s+/g, " ").trim();
+      if (statement.includes("from auth_sessions session")) {
+        return queryResult([{
+          id: "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff",
+          account_id: viewerId,
+          client_type: "native",
+          device_id: "device.test.score",
+          created_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 300_000).toISOString(),
+          revoked_at: null,
+          role: "parent",
+        }]);
+      }
+      if (statement.includes("select processing_restricted_at,processing_restriction_reason from accounts")) {
+        return queryResult([{ processing_restricted_at: null, processing_restriction_reason: null }]);
+      }
+      if (statement.includes("count(*) filter (where g.winner_id=$1)")) {
+        assert.match(statement, /g\.status='completed'/u);
+        scoreParams = params;
+        assert.match(statement, /group by opponent\.contact_id,g\.game_type/u);
+        return queryResult([
+          { contact_id: "SC-444-555-666", game_type: "connect_four", wins: 2, losses: 1, draws: 0 },
+          { contact_id: "SC-444-555-666", game_type: "tic_tac_toe", wins: 1, losses: 1, draws: 1 },
+          { contact_id: "SC-777-888-999", game_type: "naval_battle", wins: 0, losses: 2, draws: 0 },
+        ]);
+      }
+      if (statement.includes("from game_sessions g join accounts p1")) return queryResult([]);
+      throw new Error(`Requête SQL inattendue pendant la lecture des scores : ${statement}`);
+    };
+
+    const response = await fetch(`${baseUrl}/api/games`, {
+      headers: {
+        Authorization: `Bearer ${Buffer.alloc(32, 13).toString("base64url")}`,
+        "X-Secret-Clubhouse-Client": "native",
+      },
+    });
+    const payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.deepEqual(scoreParams, [viewerId]);
+    assert.deepEqual(payload.games, []);
+    assert.deepEqual(payload.scores, [
+      { contactId: "SC-444-555-666", wins: 3, losses: 2, draws: 1 },
+      { contactId: "SC-777-888-999", wins: 0, losses: 2, draws: 0 },
+    ]);
+    assert.deepEqual(payload.record, {
+      total: { wins: 3, losses: 4, draws: 1 },
+      byGameType: {
+        connect_four: { wins: 2, losses: 1, draws: 0 },
+        tic_tac_toe: { wins: 1, losses: 1, draws: 1 },
+        naval_battle: { wins: 0, losses: 2, draws: 0 },
+      },
+    });
+  });
+
   await t.test("refuse de créer un appel quand le destinataire est réellement déconnecté", async (subtest) => {
     const callerId = "12345678-1234-4234-8234-123456789012";
     const calleeId = "87654321-4321-4321-8321-210987654321";
@@ -901,8 +967,17 @@ test("les routes applicatives protègent la connexion et la présence", async (t
           && statement.includes("family_trusted_adult_children")) {
           return queryResult();
         }
+        if (statement.includes("from conversation_members adult_member")
+          && statement.includes("adult.role='relative'")) {
+          return queryResult();
+        }
         if (statement.startsWith("insert into call_sessions")) {
           insertedCall = true;
+          return queryResult();
+        }
+        // Aucun participant n’est sous limitation RGPD ni bloqué dans ce scénario.
+        if (statement.includes("from conversation_members restricted_member")
+      || statement.startsWith("select 1 from account_blocks block join conversation_members blocker_member")) {
           return queryResult();
         }
         throw new Error(`Requête SQL transactionnelle inattendue pendant le test d’appel : ${statement}`);

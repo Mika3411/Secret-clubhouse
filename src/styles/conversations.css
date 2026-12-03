@@ -961,6 +961,84 @@
   color: #7463b5;
 }
 
+.conversation-game-score {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  display: flex;
+  align-self: center;
+  align-items: center;
+  max-width: 100%;
+  gap: 8px;
+  padding: 6px 12px 6px 10px;
+  color: var(--navy);
+  border: 1px solid #ded8f5;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 6px 16px rgba(37, 27, 93, 0.1);
+  font-size: 13px;
+}
+
+.conversation-game-score > svg {
+  flex: none;
+  color: #f0b429;
+}
+
+.conversation-game-score__label {
+  color: #6f58ca;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.conversation-game-score__board {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.conversation-game-score__board > span {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.conversation-game-score__board small {
+  overflow: hidden;
+  max-width: 96px;
+  color: #5d5875;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-game-score__board strong {
+  min-width: 26px;
+  padding: 1px 7px;
+  color: var(--navy);
+  border-radius: 9px;
+  background: var(--mint);
+  font-size: 16px;
+  font-weight: 900;
+  text-align: center;
+}
+
+.conversation-game-score__board em {
+  color: #8a84a3;
+  font-style: normal;
+  font-weight: 800;
+}
+
+.conversation-game-score__draws {
+  color: #6f7087;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .conversation-game-card {
   display: grid;
   width: min(88%, 350px);
@@ -4451,4 +4529,146 @@
     min-height: 44px;
     font-size: 20px;
   }
+}
+
+.parent-friend-request-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  color: var(--navy);
+  background: var(--mint);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.parent-friend-request-action:focus-visible {
+  outline: 3px solid rgba(117, 240, 208, 0.72);
+  outline-offset: 2px;
+}
+
+/* Suppression d’un message et retrait d’une conversation */
+.message-action-grid button.is-danger {
+  color: #9b1c3a;
+  border-color: #f3c7d2;
+  background: #fff6f8;
+}
+
+.message-delete-confirm {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+  color: #3b2f6b;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.message-delete-confirm__actions,
+.conversation-removal-confirm > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.message-delete-confirm__actions button,
+.conversation-removal-confirm button {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 14px;
+  color: #4d3a94;
+  border: 1px solid #dfd6f7;
+  border-radius: 16px;
+  background: #fff;
+  font-weight: 800;
+}
+
+.message-delete-confirm__actions button.is-danger,
+.conversation-removal-confirm button.is-danger {
+  color: #fff;
+  border-color: #b4234a;
+  background: #b4234a;
+}
+
+.bubble.bubble--deleted,
+.parent-message-bubble.is-deleted {
+  color: #6d6686;
+  border: 1px dashed #cfc6ee;
+  background: transparent;
+  box-shadow: none;
+}
+
+.bubble.bubble--deleted p,
+.parent-message-bubble.is-deleted p {
+  margin: 0;
+}
+
+.message-history-controls .conversation-removal-trigger {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 6px;
+  color: #6d6686;
+  border-color: transparent;
+  background: transparent;
+  font-size: 12px;
+}
+
+.conversation-removal-confirm {
+  display: grid;
+  width: min(100%, 420px);
+  gap: 10px;
+  padding: 12px;
+  color: #3b2f6b;
+  border: 1px solid #e4dcfb;
+  border-radius: 18px;
+  background: #fff;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.conversation-removal-confirm p {
+  margin: 0;
+}
+
+/* Blocage d’un contact */
+.message-history-controls .contact-block-trigger {
+  color: #9b1c3a;
+}
+
+.contact-block-banner {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  color: #3b2f6b;
+  border: 1px solid #f3c7d2;
+  border-radius: 18px;
+  background: #fff6f8;
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.contact-block-banner p {
+  margin: 0;
+}
+
+.contact-block-banner button {
+  justify-self: center;
+  min-height: 48px;
+  padding: 10px 22px;
+  color: #fff;
+  border: 0;
+  border-radius: 16px;
+  background: #5b3fd1;
+  font-weight: 800;
 }

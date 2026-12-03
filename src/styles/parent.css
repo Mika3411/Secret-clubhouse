@@ -4481,3 +4481,57 @@
     grid-column: 2;
   }
 }
+
+/* Contacts approuvés : bloquer / débloquer */
+.approved-contact-list {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.approved-contact-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid #e6e0f8;
+  border-radius: 16px;
+  background: #fff;
+}
+
+.approved-contact-list li.is-blocked {
+  border-color: #f3c7d2;
+  background: #fff6f8;
+}
+
+.approved-contact-list__copy {
+  display: grid;
+  min-width: 0;
+}
+
+.approved-contact-list__copy strong,
+.approved-contact-list__copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.approved-contact-list button {
+  min-width: 96px;
+  min-height: 44px;
+  padding: 8px 14px;
+  color: #9b1c3a;
+  border: 1px solid #f3c7d2;
+  border-radius: 14px;
+  background: #fff;
+  font-weight: 800;
+}
+
+.approved-contact-list li.is-blocked button {
+  color: #fff;
+  border-color: #5b3fd1;
+  background: #5b3fd1;
+}

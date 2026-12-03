@@ -53,6 +53,61 @@ const GAME_TYPES = {
 
 const DEFAULT_GAME_TYPE = "connect_four";
 
+const plural = (count, singular, pluralForm = `${singular}s`) => `${count} ${count > 1 ? pluralForm : singular}`;
+
+const normalizeScore = (score) => ({
+  wins: Number(score?.wins) || 0,
+  losses: Number(score?.losses) || 0,
+  draws: Number(score?.draws) || 0,
+});
+
+export function normalizeGameRecord(record) {
+  return {
+    total: normalizeScore(record?.total),
+    byGameType: Object.fromEntries(Object.keys(GAME_TYPES).map((gameType) => [
+      gameType,
+      normalizeScore(record?.byGameType?.[gameType]),
+    ])),
+  };
+}
+
+const describeScore = (score) => [
+  plural(score.wins, "victoire"),
+  plural(score.losses, "défaite"),
+  plural(score.draws, "match nul", "matchs nuls"),
+].join(", ");
+
+// All values come from Render: completed games only, within the game retention period.
+export function MultiplayerRecord({ record }) {
+  if (!record) return null;
+  const { total, byGameType } = record;
+  return (
+    <section className="multiplayer-record" aria-labelledby="multiplayer-record-title">
+      <h4 id="multiplayer-record-title">Mon bilan</h4>
+      <div className="multiplayer-record__total" role="group" aria-label={`Total : ${describeScore(total)}`}>
+        <span className="is-win"><strong>{total.wins}</strong><small>Victoires</small></span>
+        <span className="is-loss"><strong>{total.losses}</strong><small>Défaites</small></span>
+        <span className="is-draw"><strong>{total.draws}</strong><small>Matchs nuls</small></span>
+      </div>
+      <ul className="multiplayer-record__games">
+        {Object.values(GAME_TYPES).map((gameType) => {
+          const score = byGameType[gameType.id];
+          return (
+            <li key={gameType.id} aria-label={`${gameType.title} : ${describeScore(score)}`}>
+              <span>{gameType.shortTitle}</span>
+              <span aria-hidden="true">
+                <b className="is-win" title="Victoires">{score.wins} V</b>
+                <b className="is-loss" title="Défaites">{score.losses} D</b>
+                <b className="is-draw" title="Matchs nuls">{score.draws} N</b>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function normalizeGameType(value) {
   return Object.hasOwn(GAME_TYPES, value) ? value : DEFAULT_GAME_TYPE;
 }
@@ -192,19 +247,19 @@ function gridCoordinate(index, size) {
   return `${String.fromCharCode(65 + (index % size))}${Math.floor(index / size) + 1}`;
 }
 
-function gameStatusLabel(game, accountId, opponentName) {
+function gameStatusLabel(game, accountId, opponentName, adult = false) {
   if (game.status === "pending") {
     return game.playerTwoId === accountId
-      ? `${game.playerOneName || opponentName} t’invite à jouer`
+      ? `${game.playerOneName || opponentName} ${adult ? "vous invite" : "t’invite"} à jouer`
       : `Invitation envoyée à ${opponentName}`;
   }
   if (game.status === "declined") return `${opponentName} a refusé l’invitation`;
   if (game.status === "cancelled") return "Partie arrêtée";
   if (game.status === "completed") {
     if (!game.winnerId) return "Match nul";
-    return game.winnerId === accountId ? "Bravo, tu as gagné !" : `${opponentName} a gagné`;
+    return game.winnerId === accountId ? (adult ? "Bravo, vous avez gagné !" : "Bravo, tu as gagné !") : `${opponentName} a gagné`;
   }
-  return game.currentPlayerId === accountId ? "À toi de jouer" : `Au tour de ${opponentName}`;
+  return game.currentPlayerId === accountId ? (adult ? "À vous de jouer" : "À toi de jouer") : `Au tour de ${opponentName}`;
 }
 
 function mergeGameConversationMessages(current, incoming) {
@@ -441,7 +496,7 @@ function GameConversationPanel({ conversationId, accountId, opponentName }) {
   );
 }
 
-function NavalBattleBoards({ board, myTurn, busy, onPlayMove }) {
+function NavalBattleBoards({ board, myTurn, busy, onPlayMove, adult = false }) {
   const size = board?.size || 5;
   const cells = Array.from({ length: size * size }, (_, index) => index);
   const ownFleet = new Set(board?.ownFleet ?? []);
@@ -465,7 +520,7 @@ function NavalBattleBoards({ board, myTurn, busy, onPlayMove }) {
         <div className="naval-battle__zone-heading">
           <span>
             <strong id="naval-target-title">Eaux adverses</strong>
-            <small>{myTurn ? "Choisis une case pour tirer" : "Attends ton tour"}</small>
+            <small>{myTurn ? (adult ? "Choisissez une case pour tirer" : "Choisis une case pour tirer") : (adult ? "Attendez votre tour" : "Attends ton tour")}</small>
           </span>
           <em>{hitsScored}/{fleetSegments || "?"} touché{hitsScored === 1 ? "" : "s"}</em>
         </div>
@@ -503,15 +558,15 @@ function NavalBattleBoards({ board, myTurn, busy, onPlayMove }) {
       <section className="naval-battle__zone naval-battle__zone--own" aria-labelledby="naval-fleet-title">
         <div className="naval-battle__zone-heading">
           <span>
-            <strong id="naval-fleet-title">Ta flotte</strong>
-            <small>Cette grille reste secrète pour ton adversaire</small>
+            <strong id="naval-fleet-title">{adult ? "Votre flotte" : "Ta flotte"}</strong>
+            <small>{adult ? "Cette grille reste secrète pour votre adversaire" : "Cette grille reste secrète pour ton adversaire"}</small>
           </span>
           <em>{damageTaken}/{fleetSegments || "?"} touché{damageTaken === 1 ? "" : "s"}</em>
         </div>
         <div
           className="naval-grid naval-grid--fleet"
           role="grid"
-          aria-label="Position et état de ta flotte"
+          aria-label={adult ? "Position et état de votre flotte" : "Position et état de ta flotte"}
           style={{ "--naval-size": size }}
         >
           {cells.map((index) => {
@@ -552,9 +607,13 @@ export default function ConnectFourGame({
   onComplete,
   onExitToConversation,
   onConversationChange,
+  adult = false,
 }) {
+  // Les parents et proches jouent depuis l’espace adulte : ils sont vouvoyés.
+  const genericOpponent = adult ? "votre adversaire" : "ton adversaire";
   const launchGame = initialGame?.id ? normalizeGame(initialGame) : null;
   const [games, setGames] = useState(() => launchGame ? [launchGame] : []);
+  const [record, setRecord] = useState(null);
   const [contacts, setContacts] = useState([]);
   const [selectedGameType, setSelectedGameType] = useState(() => launchGame?.gameType ?? DEFAULT_GAME_TYPE);
   const [selectedContactId, setSelectedContactId] = useState("");
@@ -582,6 +641,7 @@ export default function ConnectFourGame({
     try {
       const result = await api.games();
       setGames((result.games ?? []).map(normalizeGame));
+      if (result.record) setRecord(normalizeGameRecord(result.record));
     } catch (requestError) {
       setError(requestError.message);
     }
@@ -649,11 +709,11 @@ export default function ConnectFourGame({
   }, [activeGame?.conversationId, onConversationChange]);
 
   const opponentName = useMemo(() => {
-    if (!activeGame) return "ton adversaire";
+    if (!activeGame) return genericOpponent;
     return activeGame.playerOneId === child.id
-      ? activeGame.playerTwoName || "ton adversaire"
-      : activeGame.playerOneName || "ton adversaire";
-  }, [activeGame, child.id]);
+      ? activeGame.playerTwoName || genericOpponent
+      : activeGame.playerOneName || genericOpponent;
+  }, [activeGame, child.id, genericOpponent]);
 
   const selectGameType = (gameType) => {
     setSelectedGameType(gameType);
@@ -786,8 +846,12 @@ export default function ConnectFourGame({
         <span className="connect-four-lobby__icon multiplayer-hub__icon">
           <GameController size={32} weight="fill" aria-hidden="true" />
         </span>
-        <h3>Joue à plusieurs</h3>
-        <p>Choisis un jeu, puis invite un contact approuvé ou un membre de ta famille.</p>
+        <h3>{adult ? "Jouez à plusieurs" : "Joue à plusieurs"}</h3>
+        <p>{adult
+          ? "Choisissez un jeu, puis invitez un membre de la famille ou un contact approuvé."
+          : "Choisis un jeu, puis invite un membre de ta famille ou un ami approuvé."}</p>
+
+        <MultiplayerRecord record={record} />
 
         {gameTypePicker}
 
@@ -798,7 +862,7 @@ export default function ConnectFourGame({
               <div className="game-invite multiplayer-game-card" key={game.id}>
                 <span>
                   <strong>{game.playerOneName}</strong>
-                  <small>t’invite à jouer {selectedGame.playLabel}</small>
+                  <small>{adult ? "vous invite" : "t’invite"} à jouer {selectedGame.playLabel}</small>
                 </span>
                 <button
                   type="button"
@@ -835,7 +899,7 @@ export default function ConnectFourGame({
                 >
                   <span>
                     <strong>{opponent || "Adversaire"}</strong>
-                    <small>{gameStatusLabel(game, child.id, opponent || "ton adversaire")}</small>
+                    <small>{gameStatusLabel(game, child.id, opponent || genericOpponent, adult)}</small>
                   </span>
                   <span>Reprendre</span>
                 </button>
@@ -856,7 +920,7 @@ export default function ConnectFourGame({
                 aria-pressed={selectedContactId === contact.contactId}
               >
                 <span>{contact.name}</span>
-                {contact.role === "parent" && <small>Adulte</small>}
+                {["parent", "relative"].includes(contact.role) && <small>Adulte</small>}
               </button>
             ))}
           </div>
@@ -873,7 +937,9 @@ export default function ConnectFourGame({
           ) : (
             <p className="game-empty-contacts">
               <ShieldCheck size={17} weight="fill" aria-hidden="true" />
-              Ajoute un contact approuvé ou demande à un adulte de rejoindre ta famille.
+              {adult
+                ? "Aucun adversaire disponible pour l’instant : invitez un membre de la famille ou faites approuver un contact."
+                : "Ajoute un ami approuvé ou demande à un adulte de rejoindre ta famille."}
             </p>
           )}
         </section>
@@ -900,13 +966,14 @@ export default function ConnectFourGame({
       <div className="connect-four-status multiplayer-game__status" role="status" aria-live="polite">
         <small>{gameType.title}</small>
         <strong>{child.name} contre {opponentName}</strong>
-        <span>{gameStatusLabel(activeGame, child.id, opponentName)}</span>
+        <span>{gameStatusLabel(activeGame, child.id, opponentName, adult)}</span>
       </div>
 
       {activeGame.gameType === "naval_battle" ? (
         <div className="multiplayer-game__play-area">
           <div className="multiplayer-game__board-area">
             <NavalBattleBoards
+              adult={adult}
               board={activeGame.board}
               myTurn={myTurn}
               busy={busy}

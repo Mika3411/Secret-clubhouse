@@ -206,6 +206,8 @@ export function VoiceRecorder({ disabled = false, onSend, parent = false }) {
   const [isSending, setIsSending] = useState(false);
   const recorderRef = useRef(null);
   const streamRef = useRef(null);
+  const startingRef = useRef(false);
+  const unmountedRef = useRef(false);
   const chunksRef = useRef([]);
   const startedAtRef = useRef(0);
   const timerRef = useRef(null);
@@ -228,25 +230,37 @@ export function VoiceRecorder({ disabled = false, onSend, parent = false }) {
     setPreview(null);
   };
 
-  useEffect(() => () => {
-    discardRef.current = true;
-    clearTimer();
-    if (recorderRef.current?.state !== "inactive") recorderRef.current?.stop();
-    releaseMicrophone();
-    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      discardRef.current = true;
+      clearTimer();
+      if (recorderRef.current?.state !== "inactive") recorderRef.current?.stop();
+      releaseMicrophone();
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    };
   }, []);
 
   const startRecording = async () => {
-    if (disabled || isRecording) return;
+    // « startingRef » couvre l’attente de l’autorisation du micro : un double
+    // appui n’ouvre pas deux flux, et quitter l’écran pendant cette attente
+    // referme le micro au lieu de lancer un enregistrement invisible.
+    if (disabled || isRecording || startingRef.current) return;
     if (!window.MediaRecorder || !navigator.mediaDevices?.getUserMedia) {
       setError("L’enregistrement audio n’est pas disponible sur cet appareil.");
       return;
     }
 
+    startingRef.current = true;
     try {
       clearPreview();
       setError("");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      if (unmountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
       const supportedType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((type) => window.MediaRecorder.isTypeSupported?.(type));
       const recorder = supportedType ? new window.MediaRecorder(stream, { mimeType: supportedType }) : new window.MediaRecorder(stream);
@@ -287,9 +301,12 @@ export function VoiceRecorder({ disabled = false, onSend, parent = false }) {
       clearTimer();
       releaseMicrophone();
       setIsRecording(false);
+      if (unmountedRef.current) return;
       setError(recordingError?.name === "NotAllowedError"
         ? "Le micro est fermé pour le moment. Demande de l’aide à un adulte, puis réessaie."
         : "Impossible d’utiliser le micro pour le moment.");
+    } finally {
+      startingRef.current = false;
     }
   };
 

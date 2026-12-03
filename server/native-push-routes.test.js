@@ -243,6 +243,11 @@ test("routes serveur des appareils et actions d’appel natives", async (t) => {
           consumedAction = "hangup";
           return queryResult();
         }
+        // Aucun participant n’est sous limitation RGPD ni bloqué dans ce scénario.
+        if (statement.includes("from conversation_members restricted_member")
+      || statement.startsWith("select 1 from account_blocks block join conversation_members blocker_member")) {
+          return queryResult();
+        }
         throw new Error(`Requête inattendue pendant l’acceptation native : ${statement}`);
       },
       release() {},

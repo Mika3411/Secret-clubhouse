@@ -382,6 +382,40 @@ export async function initializeDatabase() {
       after delete on family_parent_conversations
       for each row execute function delete_orphaned_family_parent_conversation();
 
+    -- Frères et sœurs d’une même famille : une conversation privée par paire,
+    -- créée par le service Render sans demande d’ami.
+    -- Blocage d’un contact externe approuvé, décidé par l’enfant ou par un
+    -- parent de sa famille (ou par un parent pour ses propres contacts
+    -- adultes). Appliqué dans les deux sens par l’API ; la personne bloquée
+    -- n’est jamais prévenue.
+    create table if not exists account_blocks (
+      account_id uuid not null references accounts(id) on delete cascade,
+      blocked_account_id uuid not null references accounts(id) on delete cascade,
+      blocked_by_account_id uuid references accounts(id) on delete set null,
+      created_at timestamptz not null default now(),
+      primary key (account_id, blocked_account_id),
+      check (account_id <> blocked_account_id)
+    );
+    create index if not exists account_blocks_blocked_idx on account_blocks(blocked_account_id);
+
+    create table if not exists family_sibling_conversations (
+      family_id uuid not null references families(id) on delete cascade,
+      child_one_id uuid not null,
+      child_two_id uuid not null,
+      conversation_id uuid not null unique references conversations(id) on delete cascade,
+      created_at timestamptz not null default now(),
+      primary key (child_one_id, child_two_id),
+      foreign key (family_id, child_one_id) references family_children(family_id, child_id) on delete cascade,
+      foreign key (family_id, child_two_id) references family_children(family_id, child_id) on delete cascade,
+      check (child_one_id < child_two_id)
+    );
+    create index if not exists family_sibling_conversations_family_idx on family_sibling_conversations(family_id);
+    create index if not exists family_sibling_conversations_child_two_idx on family_sibling_conversations(child_two_id);
+    drop trigger if exists family_sibling_conversations_cleanup on family_sibling_conversations;
+    create trigger family_sibling_conversations_cleanup
+      after delete on family_sibling_conversations
+      for each row execute function delete_orphaned_family_parent_conversation();
+
     create table if not exists contact_requests (
       id uuid primary key default gen_random_uuid(),
       requester_id uuid not null references accounts(id) on delete cascade,
@@ -813,6 +847,20 @@ export async function initializeDatabase() {
       on native_call_action_tokens(expires_at);
 
     create sequence if not exists message_sync_version_seq;
+    -- Chaque version de synchronisation est prise sous un verrou consultatif
+    -- partagé tenu jusqu’au commit. Le filigrane de synchronisation ne lit
+    -- la séquence qu’après avoir obtenu ce verrou en exclusif : aucune version
+    -- encore invisible (transaction en cours) ne peut alors être dépassée.
+    create or replace function next_message_sync_version()
+    returns bigint
+    language plpgsql
+    volatile
+    as $$
+    begin
+      perform pg_advisory_xact_lock_shared(726210, 1);
+      return nextval('message_sync_version_seq');
+    end;
+    $$;
 
     create table if not exists messages (
       id uuid primary key default gen_random_uuid(),
@@ -846,7 +894,7 @@ export async function initializeDatabase() {
     alter table messages add column if not exists sync_version bigint;
     alter table messages add column if not exists reply_to_message_id uuid references messages(id) on delete set null;
     alter table messages add column if not exists is_forwarded boolean not null default false;
-    alter table messages alter column sync_version set default nextval('message_sync_version_seq');
+    alter table messages alter column sync_version set default next_message_sync_version();
     update messages set sync_version=nextval('message_sync_version_seq') where sync_version is null;
     alter table messages alter column sync_version set not null;
     select setval(
@@ -989,13 +1037,13 @@ export async function initializeDatabase() {
     begin
       if tg_op='DELETE' then
         update messages
-          set sync_version=nextval('message_sync_version_seq')
+          set sync_version=next_message_sync_version()
           where id=old.message_id;
         return old;
       end if;
       new.updated_at=clock_timestamp();
       update messages
-        set sync_version=nextval('message_sync_version_seq')
+        set sync_version=next_message_sync_version()
         where id=new.message_id;
       return new;
     end;
@@ -1028,7 +1076,7 @@ export async function initializeDatabase() {
         or old.seen_at is distinct from new.seen_at then
         new.updated_at=clock_timestamp();
         update messages
-          set sync_version=nextval('message_sync_version_seq')
+          set sync_version=next_message_sync_version()
           where id=new.message_id;
       end if;
       return new;
@@ -1089,6 +1137,10 @@ export async function initializeDatabase() {
       backup_expires_at timestamptz,
       expires_at timestamptz not null default now() + interval '5 years'
     );
+    -- Les proches autorisés exercent aussi leurs droits (effacement, accès…).
+    alter table privacy_requests drop constraint if exists privacy_requests_subject_role_check;
+    alter table privacy_requests add constraint privacy_requests_subject_role_check
+      check (subject_role in ('parent','child','relative'));
     create index if not exists privacy_requests_requester_idx
       on privacy_requests(requester_account_id,created_at desc);
     create index if not exists privacy_requests_subject_idx

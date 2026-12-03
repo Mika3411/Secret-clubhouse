@@ -251,6 +251,22 @@ export const api = {
       body: JSON.stringify({ text, replyToMessageId }),
     },
   ),
+  blockContact: (contactId, forContactId = "") => request("/blocks", {
+    method: "POST",
+    body: JSON.stringify({ contactId, ...(forContactId ? { forContactId } : {}) }),
+  }),
+  unblockContact: (contactId, forContactId = "") => request("/blocks", {
+    method: "DELETE",
+    body: JSON.stringify({ contactId, ...(forContactId ? { forContactId } : {}) }),
+  }),
+  deleteMessage: (conversationId, messageId) => request(
+    `/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+    { method: "DELETE" },
+  ),
+  removeConversation: (conversationId) => request(
+    `/conversations/${encodeURIComponent(conversationId)}`,
+    { method: "DELETE" },
+  ),
   reactToMessage: (conversationId, messageId, reactionCode) => request(
     `/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/reaction`,
     {

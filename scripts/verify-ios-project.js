@@ -41,13 +41,13 @@ assert.match(
 );
 assert.match(
   project,
-  /MARKETING_VERSION = 1\.15;/,
-  "La version iOS doit correspondre à la version mobile 1.15.",
+  /MARKETING_VERSION = 1\.16;/,
+  "La version iOS doit correspondre à la version mobile 1.16.",
 );
 assert.match(
   project,
-  /CURRENT_PROJECT_VERSION = 16;/,
-  "Le build iOS doit correspondre au build mobile 16.",
+  /CURRENT_PROJECT_VERSION = 17;/,
+  "Le build iOS doit correspondre au build mobile 17.",
 );
 assert.match(
   project,

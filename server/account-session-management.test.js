@@ -264,6 +264,11 @@ test("changer le mot de passe enfant révoque toutes ses sessions dans la même 
         transactionEvents.push(statement);
         return queryResult();
       }
+      // Relecture verrouillée du profil enfant avant la mise à jour.
+      if (statement === "select * from accounts where id=$1 and role='child' for update") {
+        transactionEvents.push("lock-child");
+        return queryResult([existingChild]);
+      }
       if (statement.startsWith("update accounts set password_hash=$1")) {
         transactionEvents.push("update-child");
         assert.equal(params[0], "nouveau-hash-enfant");
@@ -293,6 +298,7 @@ test("changer le mot de passe enfant révoque toutes ses sessions dans la même 
   assert.equal(payload.revokedSessions, 4);
   assert.deepEqual(transactionEvents, [
     "begin",
+    "lock-child",
     "update-child",
     "revoke-child-sessions",
     "commit",

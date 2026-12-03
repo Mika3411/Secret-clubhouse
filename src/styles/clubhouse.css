@@ -1156,6 +1156,105 @@
   align-items: center;
 }
 
+.multiplayer-record {
+  display: grid;
+  width: 100%;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #ded7f3;
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at 100% 0, rgba(116, 241, 207, 0.2), transparent 45%),
+    #fff;
+  box-shadow: 0 5px 13px rgba(36, 26, 94, .08);
+}
+
+.multiplayer-record h4 {
+  margin: 0;
+  color: #34276d;
+  font-size: 12px;
+  font-weight: 900;
+  text-align: left;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.multiplayer-record__total {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.multiplayer-record__total > span {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  padding: 8px 4px;
+  border-radius: 14px;
+  background: #f3f0ff;
+}
+
+.multiplayer-record__total strong {
+  color: var(--navy);
+  font-size: 24px;
+  font-weight: 900;
+  line-height: 1.1;
+}
+
+.multiplayer-record__total small {
+  color: #5d5875;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.multiplayer-record__total > .is-win {
+  background: var(--mint);
+}
+
+.multiplayer-record__total > .is-loss {
+  background: #ece6ff;
+}
+
+.multiplayer-record__games {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.multiplayer-record__games li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 4px 0;
+  border-top: 1px solid #eeeaf8;
+  color: #34276d;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.multiplayer-record__games li > span:last-child {
+  display: flex;
+  flex: none;
+  gap: 5px;
+}
+
+.multiplayer-record__games b {
+  min-width: 38px;
+  padding: 2px 7px;
+  border-radius: 9px;
+  color: var(--navy);
+  background: #f3f0ff;
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.multiplayer-record__games b.is-win {
+  background: rgba(116, 241, 207, .6);
+}
+
 .multiplayer-game-list,
 .multiplayer-invite-panel {
   display: grid;

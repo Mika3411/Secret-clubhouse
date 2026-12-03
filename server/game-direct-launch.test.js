@@ -12,7 +12,8 @@ test("une invitation acceptée s’ouvre directement, revient à sa conversation
 
   assert.match(conversationSource, /onOpenGames\?\.\(game\)/u);
   assert.match(conversationSource, /action === "stop"\s*\?\s*current\.filter\(\(item\) => item\.id !== updated\.id\)/u);
-  assert.match(conversationSource, /\.filter\(\(game\) => game\.status !== "cancelled"\)/u);
+  assert.match(conversationSource, /isConversationGameCardVisible = \(game\) => game\.status !== "cancelled" && game\.status !== "completed"/u);
+  assert.match(conversationSource, /\.filter\(isConversationGameCardVisible\)/u);
   assert.match(appSource, /onOpenGames=\{\(game\) => \{[^}]*setRequestedGame\(game \?\? null\);[^}]*setActiveTab\("clubhouse"\);/u);
   assert.match(appSource, /<ParentGamesScreen parent=\{familyOwner\} initialGame=\{requestedGame\} onExitToConversation=\{returnToGameConversation\}/u);
   assert.match(clubhouseSource, /<ConnectFourGame[\s\S]*?child=\{child\}[\s\S]*?initialGame=\{initialGame\}[\s\S]*?onExitToConversation=\{onExitGame\}/u);

@@ -1,5 +1,5 @@
-export const aipdVersion = "1.26";
-export const aipdAssessmentDate = "2026-07-27";
+export const aipdVersion = "1.27";
+export const aipdAssessmentDate = "2026-12-03";
 
 export const aipdRiskScale = Object.freeze({
   severity: Object.freeze({
@@ -74,7 +74,7 @@ export const aipdActions = Object.freeze([
     owner: "Responsable du traitement",
     deadline: "Avant validation de l’AIPD",
     status: "open",
-    acceptance: "Soit consultation adaptée et minimisée de parents et d’enfants avec compte rendu anonymisé et décisions motivées, soit décision signée et circonstanciée démontrant pourquoi cette consultation n’est pas appropriée au sens de l’article 35(9), avec les éléments alternatifs réellement examinés. Un gabarit vierge ou une justification générique ne ferme jamais A02.",
+    acceptance: "Soit consultation adaptée et minimisée de parents et d’enfants avec compte rendu anonymisé et décisions motivées, soit décision signée et circonstanciée démontrant pourquoi cette consultation n’est pas appropriée au sens de l’article 35(9), avec les éléments alternatifs réellement examinés. Une consultation n’est retenue que si son compte rendu anonymisé, relu par un humain, s’appuie sur des réponses humaines datées. Un questionnaire vierge, des réponses générées, un refus, un formulaire de retrait ou d’impossibilité, ou une justification générique ne ferment jamais A02 à eux seuls.",
   }),
   Object.freeze({
     id: "A03",
@@ -97,7 +97,7 @@ export const aipdActions = Object.freeze([
       "server/web-push-keyring.js",
       "server/web-push-keyring.test.js",
     ]),
-    acceptance: "Pour les fournisseurs et secrets réellement actifs : accès privilégiés nominatifs, authentification adaptée au risque, moindre privilège, séparation des secrets et procédure de rotation, récupération et révocation testée sur un environnement représentatif sans donnée d’enfant. Les services désactivés sont notés non applicables avec preuve technique. Aucun rythme trimestriel, vérificateur distinct ou test d’un fournisseur inactif n’est imposé pour fermer A04.",
+    acceptance: "Un exercice réel et daté prouve, pour les fournisseurs et secrets réellement actifs — Render, GitHub, Cloudflare, Firebase et Apple — : administrateurs nommés avec MFA, moindre privilège, séparation des secrets, revue trimestrielle des accès, rotation des clés, récupération avec les clés antérieures et révocation d’un administrateur, sur un environnement représentatif sans donnée d’enfant. Les services désactivés sont notés non applicables avec preuve technique. Tests unitaires, gabarits, simulations et déclarations non vérifiées d’un tableau de bord ne ferment jamais A04.",
   }),
   Object.freeze({
     id: "A05",
@@ -135,6 +135,7 @@ export const aipdActions = Object.freeze([
       "server/erasure-restoration.js",
     ]),
     acceptance: "Tests PostgreSQL complets réussis sur une base proche de la production, y compris tombstones, purge, export, restauration et absence de réapparition d’un compte effacé.",
+    reserve: "Fermée avec réserve — réexamen échu depuis le 23/10/2026 ; à rejouer avec blocages, fratries, retraits et suppressions de messages.",
   }),
   Object.freeze({
     id: "A07",
@@ -176,7 +177,7 @@ export const aipdActions = Object.freeze([
       "server/verify-production-deployment.js",
       "server/production-deployment-verification.test.js",
     ]),
-    acceptance: "Preuves datées et expurgées de l’état Render réel : régions, variables, transport privé, sessions, chiffrement et anciennes clés, sauvegarde/restauration, Cron et journaux conformes ; la version servie est reliée sans ambiguïté aux tests et au build réussis par un SHA ou une preuve de déploiement équivalente. render.yaml seul ne prouve jamais la production.",
+    acceptance: "Preuves datées et expurgées de l’état Render réel : régions du service, de PostgreSQL et du Cron quotidien, noms des variables requises, transport privé, fenêtre glissante de 30 jours et révocation des sessions, clés de chiffrement actives et retenues, restauration d’une sauvegarde, réception effective des alertes et durée de conservation des journaux ; la version servie est reliée sans ambiguïté aux tests et au build réussis par un SHA ou une preuve de déploiement équivalente, la CI devant être verte pour le SHA exact affiché comme Live. render.yaml seul ne prouve jamais la production.",
   }),
 ]);
 
@@ -210,7 +211,7 @@ export const aipdRisks = Object.freeze([
     threats: ["Compromission d’un compte ou d’une session", "Erreur d’autorisation horizontale", "Accès privilégié ou fuite de sauvegarde", "Compromission d’une clé applicative"],
     impacts: ["Atteinte à l’intimité et à la dignité", "Harcèlement, chantage ou exposition d’images", "Perte de confiance et détresse de l’enfant"],
     initial: { severity: 4, likelihood: 4 },
-    existingMeasures: ["Conversations limitées aux participants autorisés", "Réponses bornées à la conversation d’origine et transferts revalidés puis rechiffrés pour la destination autorisée", "Sessions opaques révocables et cookie web HttpOnly", "Format binaire, MIME réel et durée maximale de deux minutes vérifiés côté serveur pour les messages vocaux", "AES-256-GCM applicatif avec contexte authentifié", "Base PostgreSQL privée Render", "Contenu des conversations enfant-ami masqué aux parents non participants"],
+    existingMeasures: ["Conversations limitées aux participants autorisés", "Réponses bornées à la conversation d’origine et transferts revalidés puis rechiffrés pour la destination autorisée", "Sessions opaques révocables et cookie web HttpOnly", "Format binaire, MIME réel et durée maximale de deux minutes vérifiés côté serveur pour les messages vocaux", "AES-256-GCM applicatif avec contexte authentifié", "Base PostgreSQL privée Render", "Contenu des conversations enfant-ami et entre frères et sœurs masqué aux parents non participants", "Suppression d’un message par son seul auteur, après confirmation, avec effacement immédiat du texte, du nom, du type et des octets du média et synchronisation d’une trace technique sans contenu", "Retrait d’une conversation propre à un compte, sans modification de l’historique de l’autre participant"],
     residual: { severity: 4, likelihood: 3 },
     actionIds: ["A04", "A07", "A08"],
   }),
@@ -232,7 +233,7 @@ export const aipdRisks = Object.freeze([
     threats: ["Partage d’un identifiant privé", "Acceptation erronée d’une demande", "Compte autorisé devenu malveillant", "Usage abusif des messages, appels ou jeux"],
     impacts: ["Atteinte à la sécurité et au bien-être", "Harcèlement ou prédation", "Sollicitations répétées hors contexte familial"],
     initial: { severity: 4, likelihood: 3 },
-    existingMeasures: ["Aucun annuaire ni recherche publique", "Identifiant opaque exact", "Approbation parentale avant une relation externe", "Une invitation générique « Autre proche » — sœur, frère, cousine, cousin ou autre personne de confiance — exige une date de naissance validée par l’API et refuse les personnes de 13 ans ou moins ; cette date est abandonnée après le contrôle et seul l’horodatage du résultat positif est persisté, tandis que les relations familiales nommées n’ajoutent pas cette collecte", "Contrôles serveur pour messages, médias, appels et jeux", "Pause, horaires et réponse neutre hors horaires"],
+    existingMeasures: ["Aucun annuaire ni recherche publique", "Identifiant opaque exact", "Approbation parentale avant une relation externe", "Blocage immédiat d’un contact externe par l’enfant ou un parent, appliqué dans les deux sens par l’API (messages, appels, jeux, présence) sans prévenir la personne bloquée, avec alerte générique aux parents", "Conversations automatiques sans demande limitées aux frères et sœurs créés par un parent dans la même famille, soumises aux mêmes pauses, horaires et autorisations de médias et supprimées avec le profil enfant", "Une invitation générique « Autre proche » — sœur, frère, cousine, cousin ou autre personne de confiance — exige une date de naissance validée par l’API et refuse les personnes de 13 ans ou moins ; cette date est abandonnée après le contrôle et seul l’horodatage du résultat positif est persisté, tandis que les relations familiales nommées n’ajoutent pas cette collecte", "Contrôles serveur pour messages, médias, appels et jeux", "Pause, horaires et réponse automatique neutre hors horaires pour les messages (au plus une par heure et par conversation) et les appels, sans déclencher d’autre réponse automatique"],
     residual: { severity: 4, likelihood: 2 },
     actionIds: ["A02", "A05", "A07"],
   }),
@@ -276,7 +277,7 @@ export const aipdRisks = Object.freeze([
     threats: ["Échec du Cron Job", "Nouvelle table oubliée", "Restauration d’une sauvegarde antérieure", "Suppression en cascade incomplète"],
     impacts: ["Perte de maîtrise et exercice des droits inefficace", "Exposition prolongée de contenus d’enfants", "Réapparition d’un compte supprimé"],
     initial: { severity: 4, likelihood: 3 },
-    existingMeasures: ["Échéances PostgreSQL explicites", "Purge quotidienne transactionnelle et tracée", "Suppression en cascade", "Tombstones d’effacement à réappliquer avant restauration", "Registre de demandes avec échéance à un mois"],
+    existingMeasures: ["Échéances PostgreSQL explicites", "Purge quotidienne transactionnelle et tracée", "Suppression en cascade", "Tombstones d’effacement à réappliquer avant restauration", "Message supprimé par son auteur réduit à une trace technique sans contenu jusqu’à son échéance initiale", "Blocages, retraits de conversation, petits noms privés et conversations de fratrie supprimés en cascade avec le compte ou le profil concerné", "Registre de demandes avec échéance à un mois", "Limitation du traitement bloquant aussi les traitements entrants vers le compte limité, avec réponse neutre à l’expéditeur"],
     residual: { severity: 4, likelihood: 2 },
     actionIds: ["A06", "A08"],
   }),

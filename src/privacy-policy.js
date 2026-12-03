@@ -17,7 +17,7 @@ export const privacyPolicyVersion = legalDocumentVersions.privacy.label;
 export const parentPrivacyPolicy = Object.freeze({
   summary: [
     "Secret Clubhouse est un service familial privé : aucun profil public, aucune publicité et aucune vente de données.",
-    "Le parent crée les profils enfants, approuve les contacts et règle les protections. Le tableau de bord parent n’affiche pas le contenu des conversations entre enfants.",
+    "Le parent crée les profils enfants, approuve les contacts extérieurs à la famille et règle les protections. Les frères et sœurs d’une même famille reçoivent automatiquement une conversation privée, sans demande. Le tableau de bord parent n’affiche pas le contenu des conversations entre enfants.",
     "Le serveur chiffre le texte, le nom, le type et les octets des médias, ainsi que les offres, réponses et candidats ICE des appels, en AES-256-GCM avant leur écriture dans PostgreSQL. Il les déchiffre seulement après l’autorisation du participant ; il ne s’agit pas d’un chiffrement de bout en bout.",
     "Le Blueprint demande désormais la région Render de Francfort pour toute nouvelle ressource. Comme Render ne déplace pas une ressource existante, l’instance de production créée auparavant reste déclarée par prudence comme susceptible d’être en Oregon jusqu’à vérification ou migration. Les accès support, sauvegardes et sous-traitants ultérieurs peuvent aussi entraîner des traitements hors EEE.",
   ],
@@ -36,7 +36,7 @@ export const parentPrivacyPolicy = Object.freeze({
     },
     {
       title: "Communications et activités",
-      text: "Relations et demandes de contact, participants aux conversations, petits noms privés choisis par l’enfant pour ses parents ou proches, messages, photos, vidéos, messages vocaux, réponses, transferts, réactions, états de réception, invitations et parties multijoueurs, métadonnées et signaux techniques des appels. Le contenu, les métadonnées descriptives des messages et médias, ainsi que les offres, réponses et candidats ICE WebRTC sont chiffrés par l’API avant leur stockage PostgreSQL.",
+      text: "Relations et demandes de contact, blocages de contacts décidés par l’enfant ou un parent (couple de comptes, auteur et date), participants aux conversations — y compris les conversations privées créées automatiquement entre frères et sœurs d’une même famille —, retraits de conversation propres à un compte, petits noms privés choisis par l’enfant pour ses parents ou proches, messages, photos, vidéos, messages vocaux, réponses, transferts, réactions, états de réception, traces techniques des messages supprimés par leur auteur, réponse automatique hors horaires choisie par le parent, invitations et parties multijoueurs, métadonnées et signaux techniques des appels. Le contenu, les métadonnées descriptives des messages et médias, ainsi que les offres, réponses et candidats ICE WebRTC sont chiffrés par l’API avant leur stockage PostgreSQL.",
     },
     {
       title: "Données techniques et de sécurité",
@@ -69,7 +69,7 @@ export const parentPrivacyPolicy = Object.freeze({
   ],
   recipients: [
     "Chaque message, média ou appel est accessible uniquement à son auteur, aux participants autorisés de la conversation et aux systèmes techniques nécessaires à son acheminement.",
-    "Les parents et co-parents autorisés accèdent aux profils, contacts, réglages et alertes de sécurité de leur famille. Ils ne voient pas dans le tableau de bord le contenu des conversations de leurs enfants avec leurs amis. Un proche autorisé accède seulement aux enfants et fonctions expressément choisis par chaque famille.",
+    "Les parents et co-parents autorisés accèdent aux profils, contacts, réglages et alertes de sécurité de leur famille. Ils ne voient pas dans le tableau de bord le contenu des conversations de leurs enfants avec leurs amis ni entre frères et sœurs. Un proche autorisé accède seulement aux enfants et fonctions expressément choisis par chaque famille.",
     "L’éditeur et les personnes strictement habilitées peuvent intervenir lorsque cela est nécessaire à la sécurité, au support ou à l’exercice d’un droit.",
     "Un administrateur nominativement autorisé peut consulter des nombres agrégés et, pour la sécurité ou le support, les informations de compte strictement listées ci-dessus. Les consultations individuelles et les suspensions sont journalisées, les comptes administrateurs y sont protégés et les contenus de communication restent exclus. Son propre compte et sa famille sont exclus des calculs statistiques.",
     "Les autorités administratives ou judiciaires reçoivent uniquement les données dont la communication est légalement exigée.",
@@ -126,7 +126,7 @@ export const parentPrivacyPolicy = Object.freeze({
     },
     {
       data: "Messages et médias",
-      duration: "Les messages texte ou automatiques sans fichier, avec leurs références de réponse, indicateurs de transfert et réactions, sont supprimés après 365 jours. Les photos, images, vidéos, messages vocaux et autres médias binaires, avec ces mêmes interactions, sont supprimés après 90 jours.",
+      duration: "Les messages texte ou automatiques sans fichier — y compris la réponse automatique hors horaires, envoyée au plus une fois par heure et par conversation —, avec leurs références de réponse, indicateurs de transfert et réactions, sont supprimés après 365 jours. Les photos, images, vidéos, messages vocaux et autres médias binaires, avec ces mêmes interactions, sont supprimés après 90 jours. Lorsque son auteur supprime un message, le texte, le nom, le type et les octets du média sont effacés immédiatement ; seuls des identifiants techniques et des dates restent, sans contenu, jusqu’à l’échéance initiale du message. Retirer une conversation la fait disparaître pour ce seul compte, sans modifier l’historique de l’autre participant ; elle réapparaît avec un message ultérieur et la trace de ce retrait suit la durée de vie du compte. Les conversations entre frères et sœurs suivent les mêmes durées et sont supprimées avec le profil enfant. Les blocages de contacts suivent la durée de vie des deux comptes concernés.",
     },
     {
       data: "Appels, présence et saisie",
@@ -197,6 +197,11 @@ export const childPrivacyCards = Object.freeze([
     text: "Un grand-parent, un oncle, une tante, un parrain ou une marraine peut être invité directement. Pour « Autre proche » — par exemple une grande sœur ou une cousine — l’app vérifie les 14 ans sans garder la date de naissance. À 13 ans ou moins, un parent doit gérer le profil.",
   },
   {
+    icon: "person",
+    title: "Tes frères et sœurs",
+    text: "Si ton parent a créé un profil pour ton frère ou ta sœur, vous avez tout de suite une discussion privée à deux. Ton parent ne lit pas vos messages. Ses pauses et ses horaires s’appliquent aussi.",
+  },
+  {
     icon: "sparkle",
     title: "Pourquoi on les utilise",
     text: "Pour ouvrir ton espace, envoyer ce que tu choisis à la bonne personne, faire marcher les appels et les jeux, et appliquer les protections décidées avec ton parent.",
@@ -220,6 +225,11 @@ export const childPrivacyCards = Object.freeze([
     icon: "eye",
     title: "Qui peut voir quoi ?",
     text: "La personne approuvée voit ce que tu lui envoies. Ton parent voit tes contacts, protections et alertes, mais pas tes discussions avec tes amis. L’administrateur voit seulement les informations utiles pour aider avec ton compte, jamais tes discussions ici.",
+  },
+  {
+    icon: "hand",
+    title: "Supprimer un message, bloquer quelqu’un",
+    text: "Tu peux supprimer un message que tu as envoyé : son contenu est effacé pour tout le monde. Tu peux aussi bloquer un ami : il ne peut plus t’écrire, t’appeler ni jouer avec toi, et il n’est pas prévenu. Ton parent reçoit une petite alerte.",
   },
   {
     icon: "globe",

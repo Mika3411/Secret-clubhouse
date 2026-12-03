@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { Capacitor } from "@capacitor/core";
 import { ArrowLeft } from "@phosphor-icons/react/ArrowLeft";
 import { CaretRight } from "@phosphor-icons/react/CaretRight";
 import { Check } from "@phosphor-icons/react/Check";
@@ -52,6 +53,8 @@ export function DataRightsModal({ account, family, children = [], onClose, onDel
   const [error, setError] = useState("");
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
+  const [exportText, setExportText] = useState("");
+  const [exportCopied, setExportCopied] = useState(false);
   const isPrimaryParent = !isChild && family?.role === "primary";
   const deletionPhrase = isPrimaryParent ? "SUPPRIMER MA FAMILLE" : "SUPPRIMER MON COMPTE";
 
@@ -89,21 +92,64 @@ export function DataRightsModal({ account, family, children = [], onClose, onDel
     setBusy("export");
     setError("");
     setNotice("");
+    setExportText("");
+    setExportCopied(false);
     try {
       const payload = await api.privacyExport(subjectId);
       const subject = subjects.find((item) => item.id === subjectId) ?? account;
-      const blobUrl = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" }));
+      const text = JSON.stringify(payload, null, 2);
+      const fileName = `secret-clubhouse-donnees-${String(subject.name || subject.role).toLowerCase().replace(/[^a-z0-9]+/g, "-")}.json`;
+
+      if (Capacitor.isNativePlatform()) {
+        // Dans les applications natives, <a download> sur une URL blob ne fait rien :
+        // on passe par le partage du système, sinon on affiche l’export dans la fenêtre.
+        try {
+          const file = new File([text], fileName, { type: "application/json" });
+          if (typeof navigator.share === "function" && navigator.canShare?.({ files: [file] })) {
+            await navigator.share({ files: [file], title: "Mes données Secret Clubhouse" });
+            setNotice(isChild ? "L’export lisible a été partagé. Tu peux le garder où tu veux." : "L’export lisible a été partagé. Vous pouvez le conserver où vous le souhaitez.");
+            return;
+          }
+        } catch (shareError) {
+          if (shareError?.name === "AbortError") return;
+        }
+        setExportText(text);
+        setNotice(isChild ? "L’export lisible est affiché juste en dessous. Tu peux le copier pour le garder." : "L’export lisible est affiché juste en dessous. Vous pouvez le copier pour le conserver.");
+        return;
+      }
+
+      const blobUrl = URL.createObjectURL(new Blob([text], { type: "application/json;charset=utf-8" }));
       const link = document.createElement("a");
       link.href = blobUrl;
-      link.download = `secret-clubhouse-donnees-${String(subject.name || subject.role).toLowerCase().replace(/[^a-z0-9]+/g, "-")}.json`;
+      link.download = fileName;
+      document.body.appendChild(link);
       link.click();
-      URL.revokeObjectURL(blobUrl);
+      link.remove();
+      // Révoquer immédiatement peut annuler le téléchargement (Safari, Firefox).
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
       setNotice("L’export lisible a été téléchargé sur cet appareil.");
     } catch (exportError) {
       setError(exportError.message || "L’export n’a pas pu être préparé.");
     } finally {
       setBusy("");
     }
+  };
+
+  const copyExport = async () => {
+    setError("");
+    try {
+      await navigator.clipboard.writeText(exportText);
+      setExportCopied(true);
+      setNotice(isChild ? "L’export est copié. Tu peux le coller dans une note pour le garder." : "L’export est copié. Vous pouvez le coller dans une note ou un document pour le conserver.");
+    } catch {
+      setError(isChild ? "La copie n’a pas marché. Tu peux sélectionner le texte et le copier à la main." : "La copie n’a pas fonctionné. Vous pouvez sélectionner le texte et le copier manuellement.");
+    }
+  };
+
+  const closeExport = () => {
+    setExportText("");
+    setExportCopied(false);
+    setNotice("");
   };
 
   const deleteAccount = async (event) => {
@@ -148,6 +194,23 @@ export function DataRightsModal({ account, family, children = [], onClose, onDel
             <DownloadSimple size={20} weight="bold" />
             <span><strong>{busy === "export" ? "Préparation…" : "Télécharger les données lisibles"}</strong><small>Compte, contacts, messages envoyés, jeux, appels et réglages · JSON</small></span>
           </button>
+          {exportText && (
+            <section className="data-rights-export-view" aria-labelledby="data-rights-export-view-title">
+              <h3 id="data-rights-export-view-title">{isChild ? "Tes données, à lire et à garder" : "Données lisibles du compte"}</h3>
+              <p>{isChild
+                ? "Ce texte contient les informations de ton compte. Copie-le pour le coller dans une note, ou demande de l’aide à ton parent."
+                : "Ce texte contient les données lisibles demandées. Copiez-le pour le conserver dans une note ou un document."}</p>
+              <pre tabIndex={0} aria-label="Contenu de l’export lisible">{exportText}</pre>
+              <div className="data-rights-export-view__actions">
+                <button type="button" className="primary-button" onClick={copyExport}>
+                  {exportCopied ? <CheckCircle size={19} weight="fill" /> : <Copy size={19} weight="bold" />} {exportCopied ? "Export copié !" : "Copier l’export"}
+                </button>
+                <button type="button" className="secondary-button" onClick={closeExport} aria-label="Fermer l’export affiché">
+                  <X size={18} weight="bold" /> Fermer
+                </button>
+              </div>
+            </section>
+          )}
           {!isChild && <p className="data-rights-privacy-note"><LockKey size={16} weight="fill" /> Les messages enfant–ami restent masqués si le parent ne participe pas à la conversation.</p>}
 
           <form className="data-rights-form" onSubmit={submitRequest}>

@@ -130,8 +130,8 @@ test("le dossier AIPD couvre les éléments minimaux et les preuves du dépôt",
   assert.match(dossier, /consultation préalable de la CNIL/i);
 });
 
-test("la réévaluation 1.26 conserve A07 ouverte et tient compte de la révocation parentale", () => {
-  assert.equal(aipdVersion, "1.26");
+test("la réévaluation 1.27 conserve A07 ouverte et tient compte de la révocation parentale", () => {
+  assert.equal(aipdVersion, "1.27");
 
   const statusByAction = Object.fromEntries(aipdActions.map(({ id, status }) => [id, status]));
   assert.deepEqual(

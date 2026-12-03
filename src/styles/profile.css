@@ -478,6 +478,25 @@
 .data-rights-export strong { font-size: 11px; }
 .data-rights-export small { color: #4f736b; font-size: 8.5px; line-height: 1.35; }
 
+.data-rights-export-view { display: grid; gap: 8px; padding: 12px; border: 1px solid #9fe2d0; border-radius: 17px; background: #f6fdfb; }
+.data-rights-export-view h3 { margin: 0; color: #174b40; font-size: 13px; }
+.data-rights-export-view p { margin: 0; color: #4f736b; font-size: 12px; line-height: 1.45; }
+.data-rights-export-view pre {
+  max-height: 240px;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  color: #37304f;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 12px;
+  background: #fff;
+}
+.data-rights-export-view__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.data-rights-export-view__actions button { display: inline-flex; flex: 1 1 140px; min-height: 48px; align-items: center; justify-content: center; gap: 7px; }
+
 .data-rights-form,
 .data-rights-followup,
 .data-rights-delete {

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { createFriendRequestMessage } from "./friend-request-message";
 import { ChatCircleDots } from "@phosphor-icons/react/ChatCircleDots";
 import { GearSix } from "@phosphor-icons/react/GearSix";
 import { House } from "@phosphor-icons/react/House";
@@ -320,6 +321,8 @@ export function App({ initialAccount = null, initialRegistration = false }) {
   const callOverlayRef = useRef(null);
   const conversationSyncCursorRef = useRef("0");
   const conversationSyncInFlightRef = useRef(false);
+  const pendingLogoutRef = useRef(null);
+  const notificationLinkRefreshRef = useRef("");
   const conversationMessageLoadsRef = useRef(new Set());
   const openConversationIdRef = useRef("");
   const nativeContextRef = useRef({ session: null, parentThreads: [], serverConversations: [] });
@@ -409,26 +412,36 @@ export function App({ initialAccount = null, initialRegistration = false }) {
   useEffect(() => {
     let active = true;
     let restoreInFlight = false;
+    // Le retour du réseau ne relance la restauration que si la première a
+    // échoué : jamais après une déconnexion ou un changement de compte dans
+    // l’application, et toujours avec le compte réellement connecté (api.me).
+    let restored = false;
+    let attempts = 0;
     const restoreSessionData = async () => {
-      if (!active || restoreInFlight) return;
+      if (!active || restoreInFlight || restored) return;
       restoreInFlight = true;
+      const useInitialAccount = attempts === 0 && Boolean(initialAccount);
+      attempts += 1;
       try {
-        const { account } = initialAccount ? { account: initialAccount } : await api.me();
+        const { account } = useInitialAccount ? { account: initialAccount } : await api.me();
         if (!active) return;
         if (account.role === "child" && familyInviteToken) {
           await api.logout().catch(() => clearToken());
+          restored = true;
           return;
         }
         if (account.role === "child") {
           await openChildSession(account);
         } else {
           await openAuthenticatedSession(account);
-          if (initialRegistration) setChildModal({ mode: "create" });
+          if (initialRegistration && useInitialAccount) setChildModal({ mode: "create" });
         }
+        restored = true;
         if (active) setFamilyConversationSyncError("");
       } catch (error) {
         if (!active) return;
         if (error?.status === 401 || error?.payload?.accountSuspended) {
+          restored = true;
           setSession(null);
           await clearToken();
         } else {
@@ -467,6 +480,23 @@ export function App({ initialAccount = null, initialRegistration = false }) {
     setParentView(null);
     setSelectedConversation(null);
   }, [activeChild?.contactId, pendingContactId, session]);
+
+  const sendFriendRequestToParents = async (contactId) => {
+    const knownChild = serverConversations.find((conversation) => (
+      conversation.contactId === contactId && conversation.contactRole === "child"
+    ));
+    if (knownChild?.isSibling) {
+      throw new Error(`${knownChild.name} fait déjà partie de ta famille : vous avez votre propre conversation.`);
+    }
+    if (knownChild) throw new Error(`${knownChild.name} est déjà ton ami : ouvre votre conversation.`);
+    const parentConversations = serverConversations.filter((conversation) => conversation.isFamily && conversation.contactRole === "parent");
+    if (!parentConversations.length) throw new Error("Aucune conversation avec ton parent n’est disponible pour le moment.");
+    const text = createFriendRequestMessage(contactId);
+    const results = await Promise.allSettled(parentConversations.map((conversation) => sendChildMessage(conversation.id, text)));
+    const sentCount = results.filter((result) => result.status === "fulfilled").length;
+    if (!sentCount) throw results.find((result) => result.status === "rejected")?.reason ?? new Error("La demande n’a pas pu être envoyée.");
+    return { sentCount };
+  };
 
   const requestFriendWithParent = (contactId) => {
     const requesterContactId = activeChild?.contactId ?? "";
@@ -829,7 +859,13 @@ export function App({ initialAccount = null, initialRegistration = false }) {
     );
   };
 
+  // Sur mobile, la déconnexion se termine en arrière-plan (jeton push, puis
+  // révocation de session). Une nouvelle connexion l’attend : sinon cette
+  // révocation tardive emporterait la session qui vient d’être ouverte.
+  const waitForPendingLogout = () => pendingLogoutRef.current ?? Promise.resolve();
+
   const loginParent = async (credentials) => {
+    await waitForPendingLogout();
     const { account } = await api.login(credentials);
     try {
       localStorage.setItem(rememberedParentEmailKey, credentials.email.trim().toLowerCase());
@@ -842,6 +878,7 @@ export function App({ initialAccount = null, initialRegistration = false }) {
   };
 
   const registerParent = async (parent) => {
+    await waitForPendingLogout();
     const { account } = familyInviteToken
       ? await api.registerWithFamilyInvite({
           token: familyInviteToken,
@@ -864,6 +901,7 @@ export function App({ initialAccount = null, initialRegistration = false }) {
   };
 
   const loginChild = async (username, password) => {
+    await waitForPendingLogout();
     const { account } = await api.login({ username, password });
     if (account.role !== "child") {
       await api.logout().catch(() => undefined);
@@ -879,19 +917,23 @@ export function App({ initialAccount = null, initialRegistration = false }) {
   const logoutParent = (options = {}) => {
     setChildLoginHandoff(options?.childLogin ?? null);
     if (Capacitor.isNativePlatform() && hasNativeSession()) {
-      void (async () => {
+      const pendingLogout = (async () => {
         await Promise.allSettled([
           api.deleteNativePushToken({ deviceId: getNativeInstallationId() }),
           PushNotifications.unregister(),
         ]);
         await NativeCallNotifications.clearPendingState().catch(() => undefined);
         await api.logout().catch(() => clearToken());
-      })();
+      })().finally(() => {
+        if (pendingLogoutRef.current === pendingLogout) pendingLogoutRef.current = null;
+      });
+      pendingLogoutRef.current = pendingLogout;
       localStorage.setItem(nativePushOptInKey, "false");
     } else {
       void api.logout().catch(() => clearToken());
     }
     setSession(null);
+    setRequestedGame(null);
     setFamilyOwner({ name: "", email: "", contactId: "" });
     setFamily(null);
     setChildren([]);
@@ -1053,6 +1095,10 @@ export function App({ initialAccount = null, initialRegistration = false }) {
     setSelectedConversation((current) => current?.contactId === childToDelete.contactId ? null : current);
     setScheduleModalChildId((current) => current === childId ? null : current);
     setChildModal(null);
+    // Les demandes et contacts de l’enfant supprimé disparaissent tout de suite.
+    setContactRelationships((current) => current.filter((relationship) => relationship.account.id !== childId));
+    setContactRequests((current) => current.filter((request) => request.requester?.id !== childId && request.target?.id !== childId));
+    void refreshContactRequests().catch(() => undefined);
   };
 
   const toggleChildSetting = async (childId, key) => {
@@ -1126,8 +1172,19 @@ export function App({ initialAccount = null, initialRegistration = false }) {
     }
   };
 
+  // Un envoi refusé hors horaires peut avoir déclenché la réponse automatique
+  // neutre du destinataire : on la récupère tout de suite.
+  const withAutoReplySync = async (send) => {
+    try {
+      return await send();
+    } catch (error) {
+      if (error?.payload?.autoReplySent) void synchronizeConversationState();
+      throw error;
+    }
+  };
+
   const sendParentMessage = async (threadId, text, options = {}) => {
-    const result = await api.sendMessage(threadId, text, options);
+    const result = await withAutoReplySync(() => api.sendMessage(threadId, text, options));
     const nextMessage = mapServerMessage(result.message, session.id, "sent");
     setParentThreads((current) => current.map((thread) => thread.id === threadId ? {
       ...thread,
@@ -1139,7 +1196,7 @@ export function App({ initialAccount = null, initialRegistration = false }) {
   };
 
   const sendParentMedia = async (threadId, files) => {
-    const { messages } = await api.sendMedia(threadId, files);
+    const { messages } = await withAutoReplySync(() => api.sendMedia(threadId, files));
     const nextMessages = messages
       .map((message) => mapServerMessage(message, session.id, "sent"))
       .filter(Boolean);
@@ -1154,7 +1211,7 @@ export function App({ initialAccount = null, initialRegistration = false }) {
   };
 
   const sendChildMessage = async (conversationId, text, options = {}) => {
-    const { message } = await api.sendMessage(conversationId, text, options);
+    const { message } = await withAutoReplySync(() => api.sendMessage(conversationId, text, options));
     const nextMessage = mapServerMessage(message, session.id, "sent");
     setServerConversations((current) => current.map((conversation) => conversation.id === conversationId ? {
       ...conversation,
@@ -1200,6 +1257,46 @@ export function App({ initialAccount = null, initialRegistration = false }) {
     return message;
   };
 
+  const deleteConversationMessage = async (conversationId, messageId) => {
+    const { message } = await api.deleteMessage(conversationId, messageId);
+    const tombstone = mapServerMessage(message, session.id);
+    if (!tombstone) return;
+    updateConversationState(conversationId, (conversation) => {
+      const messages = mergeConversationMessages(conversation.messages, [tombstone]);
+      const isLatest = messages.at(-1)?.id === tombstone.id;
+      return { ...conversation, messages, ...(isLatest ? { preview: "Message supprimé" } : {}) };
+    });
+  };
+
+  const toggleConversationBlock = async (conversation, shouldBlock) => {
+    if (!conversation?.contactId) return;
+    if (shouldBlock) await api.blockContact(conversation.contactId);
+    else await api.unblockContact(conversation.contactId);
+    updateConversationState(conversation.id, (current) => ({ ...current, blockedByMe: shouldBlock }));
+    if (session?.role === "parent") void refreshContactRequests().catch(() => undefined);
+  };
+
+  // Depuis « Gestion », un parent bloque ou débloque un contact externe de son
+  // enfant (ou l’un de ses propres contacts adultes).
+  const toggleRelationshipBlock = async (relationship, shouldBlock) => {
+    const forContactId = relationship.account?.contactId ?? "";
+    if (shouldBlock) await api.blockContact(relationship.contact.contactId, forContactId);
+    else await api.unblockContact(relationship.contact.contactId, forContactId);
+    await refreshContactRequests();
+    const ownConversation = parentThreads.find((thread) => thread.contactId === relationship.contact.contactId);
+    if (ownConversation && relationship.account?.id === session?.id) {
+      updateConversationState(ownConversation.id, (current) => ({ ...current, blockedByMe: shouldBlock }));
+    }
+  };
+
+  const removeConversationForMe = async (conversationId) => {
+    await api.removeConversation(conversationId);
+    setParentThreads((current) => current.filter((conversation) => conversation.id !== conversationId));
+    setServerConversations((current) => current.filter((conversation) => conversation.id !== conversationId));
+    setSelectedConversation((current) => current?.id === conversationId ? null : current);
+    setSelectedParentThreadId((current) => current === conversationId ? null : current);
+  };
+
   const forwardConversationMessage = async (conversationId, messageId, targetConversationId) => {
     const { message } = await api.forwardMessage(conversationId, messageId, targetConversationId);
     const nextMessage = mapServerMessage(message, session.id, "sent");
@@ -1226,7 +1323,7 @@ export function App({ initialAccount = null, initialRegistration = false }) {
   };
 
   const sendChildMedia = async (conversationId, files) => {
-    const { messages } = await api.sendMedia(conversationId, files);
+    const { messages } = await withAutoReplySync(() => api.sendMedia(conversationId, files));
     const nextMessages = messages
       .map((message) => mapServerMessage(message, session.id, "sent"))
       .filter(Boolean);
@@ -1251,7 +1348,23 @@ export function App({ initialAccount = null, initialRegistration = false }) {
     if (!session) return undefined;
     if (session.role === "child" && activeChild?.status !== "active") return undefined;
     const timer = window.setInterval(synchronizeConversationState, 15000);
-    return () => window.clearInterval(timer);
+    // Une application rouverte (onglet, PWA ou client natif sorti de veille)
+    // récupère tout de suite les conversations approuvées entre-temps.
+    const synchronizeWhenVisible = () => {
+      // Tant que le premier chargement n’a pas fixé le curseur serveur, une
+      // synchronisation depuis « 0 » retéléchargerait tout l’historique.
+      if (conversationSyncCursorRef.current === "0") return;
+      if (document.visibilityState === "visible") void synchronizeConversationState();
+    };
+    document.addEventListener("visibilitychange", synchronizeWhenVisible);
+    window.addEventListener("focus", synchronizeWhenVisible);
+    window.addEventListener("online", synchronizeWhenVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", synchronizeWhenVisible);
+      window.removeEventListener("focus", synchronizeWhenVisible);
+      window.removeEventListener("online", synchronizeWhenVisible);
+    };
   }, [activeChild?.status, session?.id, session?.role]);
 
   useEffect(() => {
@@ -1536,6 +1649,28 @@ export function App({ initialAccount = null, initialRegistration = false }) {
     if (!notificationType) return;
     let handled = false;
 
+    // Conversation pas encore chargée : un seul rechargement, puis le lien est
+    // abandonné proprement s’il n’existe plus (enfant supprimé, accès retiré).
+    const knownIds = new Set([...parentThreads, ...serverConversations].map((item) => item.id));
+    if (notificationType === "message" && !knownIds.has(params.get("conversation"))) {
+      const conversationId = params.get("conversation");
+      if (notificationLinkRefreshRef.current !== conversationId) {
+        notificationLinkRefreshRef.current = conversationId;
+        void api.conversations()
+          .then((result) => {
+            const mapped = applyServerConversations(session, result.conversations ?? [], result.syncCursor);
+            if (!mapped.some((item) => item.id === conversationId)) {
+              params.delete("notification");
+              params.delete("conversation");
+              const query = params.toString();
+              window.history.replaceState({}, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
+            }
+          })
+          .catch(() => undefined);
+      }
+      return;
+    }
+
     if (notificationType === "message") {
       const conversationId = params.get("conversation");
       if (["parent", "relative"].includes(session.role)) {
@@ -1551,6 +1686,9 @@ export function App({ initialAccount = null, initialRegistration = false }) {
         setSelectedConversation(conversation);
         handled = true;
       }
+    } else if (notificationType === "contact-request" && session.role !== "parent") {
+      // Une alerte de demande n’a rien à ouvrir côté enfant ou proche.
+      handled = true;
     } else if (notificationType === "contact-request" && session.role === "parent") {
       void refreshContactRequests().catch(() => {
         setContactRequestError("Les demandes de contact ne peuvent pas être actualisées pour le moment.");
@@ -1638,7 +1776,7 @@ export function App({ initialAccount = null, initialRegistration = false }) {
       return <TrustedAdultDashboard adult={session} family={family} children={children} unreadMessages={parentUnreadMessages} onMessageChild={(child) => void openFamilyConversation(child.contactId)} onOpenMessages={() => { setSelectedParentThreadId(null); setParentView("messages"); }} onOpenPassword={() => setIsParentPasswordOpen(true)} onOpenSessions={() => setIsParentSessionsOpen(true)} onOpenDataRights={() => setIsDataRightsOpen(true)} onLogout={logoutParent} />;
     }
     if (parentView === "messages") {
-      return <ParentMessagesScreen trustedAdult={session.role === "relative"} parentName={familyOwner.name} parentContactId={familyOwner.contactId} familyChildren={children} threads={parentThreadsWithAvailability} selectedThreadId={selectedParentThreadId} onSelectThread={openParentThread} onLoadOlderMessages={(conversationId) => loadConversationMessages(conversationId, { older: true })} onRetryMessages={(conversationId) => loadConversationMessages(conversationId)} onHome={() => { setSelectedParentThreadId(null); setParentView(session.role === "relative" ? "trusted" : "dashboard"); }} onManagement={() => { setSelectedParentThreadId(null); setParentView("management"); }} onHelp={() => { setSelectedParentThreadId(null); setParentView("help"); }} onSend={sendParentMessage} onSendMedia={sendParentMedia} onReactMessage={reactConversationMessage} onForwardMessage={forwardConversationMessage} onOpenGames={(game) => { setSelectedParentThreadId(null); setRequestedGame(game ?? null); setParentView("games"); }} onOpenFamilyConversation={openFamilyConversation} onStartCall={session.features?.rtc === true ? openRealtimeCall : null} onContactRequestCreated={() => refreshContactRequests()} conversationSyncError={familyConversationSyncError} onRetryConversationSync={() => void retryFamilyConversationSync()} initialContactId={session.role === "relative" ? "" : pendingContactId} initialRequesterContactId={session.role === "relative" ? "" : pendingRequesterContactId} onContactHandled={() => { setPendingContactId(""); setPendingRequesterContactId(""); }} />;
+      return <ParentMessagesScreen trustedAdult={session.role === "relative"} parentName={familyOwner.name} parentContactId={familyOwner.contactId} familyChildren={children} threads={parentThreadsWithAvailability} selectedThreadId={selectedParentThreadId} onSelectThread={openParentThread} onLoadOlderMessages={(conversationId) => loadConversationMessages(conversationId, { older: true })} onRetryMessages={(conversationId) => loadConversationMessages(conversationId)} onHome={() => { setSelectedParentThreadId(null); setParentView(session.role === "relative" ? "trusted" : "dashboard"); }} onManagement={() => { setSelectedParentThreadId(null); setParentView("management"); }} onHelp={() => { setSelectedParentThreadId(null); setParentView("help"); }} onSend={sendParentMessage} onSendMedia={sendParentMedia} onReactMessage={reactConversationMessage} onForwardMessage={forwardConversationMessage} onDeleteMessage={deleteConversationMessage} onRemoveConversation={removeConversationForMe} onToggleBlock={session.role === "parent" ? toggleConversationBlock : null} onOpenGames={(game) => { setSelectedParentThreadId(null); setRequestedGame(game ?? null); setParentView("games"); }} onOpenFamilyConversation={openFamilyConversation} onStartCall={session.features?.rtc === true ? openRealtimeCall : null} onContactRequestCreated={() => refreshContactRequests()} onReviewFriendRequest={session.role === "relative" ? null : (friendContactId, childContactId) => { setPendingContactId(friendContactId); setPendingRequesterContactId(childContactId); }} conversationSyncError={familyConversationSyncError} onRetryConversationSync={() => void retryFamilyConversationSync()} initialContactId={session.role === "relative" ? "" : pendingContactId} initialRequesterContactId={session.role === "relative" ? "" : pendingRequesterContactId} onContactHandled={() => { setPendingContactId(""); setPendingRequesterContactId(""); }} />;
     }
     if (parentView === "games") {
       return <ParentGamesScreen parent={familyOwner} initialGame={requestedGame} onExitToConversation={returnToGameConversation} onBack={() => { setRequestedGame(null); setParentView(session.role === "relative" ? "trusted" : "dashboard"); }} />;
@@ -1665,6 +1803,8 @@ export function App({ initialAccount = null, initialRegistration = false }) {
           contactRequestBusyId={contactRequestBusyId}
           contactRequestError={contactRequestError}
           onRespondToContactRequest={(requestId, action) => void respondToContactRequest(requestId, action).catch(() => undefined)}
+          onToggleContactBlock={toggleRelationshipBlock}
+          currentAccountId={session.id}
           onRetryContactRequests={() => void refreshContactRequests().catch(() => {
             setContactRequestError("Les demandes de contact ne peuvent pas être actualisées pour le moment.");
           })}
@@ -1688,7 +1828,7 @@ export function App({ initialAccount = null, initialRegistration = false }) {
       return <PausedChildScreen child={activeChild} onParentLogin={logoutParent} />;
     }
     if (selectedConversationWithAvailability) {
-      return <ChatScreen child={activeChild} conversation={selectedConversationWithAvailability} settings={activeSettings} schedule={activeSchedule} forwardTargets={conversationsWithAvailability} onBack={() => setSelectedConversation(null)} onLoadOlderMessages={(conversationId) => loadConversationMessages(conversationId, { older: true })} onRetryMessages={(conversationId) => loadConversationMessages(conversationId)} onSendMessage={sendChildMessage} onSendMedia={sendChildMedia} onReactMessage={reactConversationMessage} onForwardMessage={forwardConversationMessage} onRenameContact={renameChildConversationContact} onOpenGames={(game) => { setSelectedConversation(null); setRequestedGame(game ?? null); setActiveTab("clubhouse"); }} onStartCall={session.features?.rtc === true ? openRealtimeCall : null} />;
+      return <ChatScreen child={activeChild} conversation={selectedConversationWithAvailability} settings={activeSettings} schedule={activeSchedule} forwardTargets={conversationsWithAvailability} onBack={() => setSelectedConversation(null)} onLoadOlderMessages={(conversationId) => loadConversationMessages(conversationId, { older: true })} onRetryMessages={(conversationId) => loadConversationMessages(conversationId)} onSendMessage={sendChildMessage} onSendMedia={sendChildMedia} onReactMessage={reactConversationMessage} onForwardMessage={forwardConversationMessage} onDeleteMessage={deleteConversationMessage} onRemoveConversation={removeConversationForMe} onToggleBlock={toggleConversationBlock} onRenameContact={renameChildConversationContact} onOpenGames={(game) => { setSelectedConversation(null); setRequestedGame(game ?? null); setActiveTab("clubhouse"); }} onStartCall={session.features?.rtc === true ? openRealtimeCall : null} />;
     }
     if (activeTab === "clubhouse") {
       return <ClubhouseScreen child={activeChild} initialGame={requestedGame} onExitGame={returnToGameConversation} />;
@@ -1733,7 +1873,7 @@ export function App({ initialAccount = null, initialRegistration = false }) {
               onClose={closeRealtimeCall}
             />
           </div>}
-          {isQrOpen && activeChild && <QrModal child={activeChild} onClose={() => setIsQrOpen(false)} onRequestAdd={requestFriendWithParent} />}
+          {isQrOpen && activeChild && <QrModal child={activeChild} onClose={() => setIsQrOpen(false)} onRequestAdd={session?.role === "child" ? sendFriendRequestToParents : requestFriendWithParent} />}
           {session && isContactIdsOpen && <ContactIdsModal parent={familyOwner} family={family} children={children} onClose={() => setIsContactIdsOpen(false)} />}
           {["parent", "relative"].includes(session?.role) && isParentPasswordOpen && <ParentPasswordModal onClose={() => setIsParentPasswordOpen(false)} onSave={changeParentPassword} />}
           {["parent", "relative"].includes(session?.role) && isParentSessionsOpen && <ParentSessionsModal onClose={() => setIsParentSessionsOpen(false)} onLoad={api.accountSessions} onRevoke={api.revokeAccountSession} onRevokeOthers={api.revokeOtherAccountSessions} />}

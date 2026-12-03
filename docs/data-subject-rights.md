@@ -1,15 +1,16 @@
 # Procédure d’exercice des droits
 
-Version applicable : 23 juillet 2026.
+Version applicable : 3 décembre 2026.
 
-Secret Clubhouse permet l’exercice des droits depuis l’interface authentifiée et par e-mail à `contact@secret-clubhouse.fr`. Le parcours intégré est disponible au parent dans « Gestion → Données et droits RGPD » et à l’enfant dans « Profil → Mes données et mes droits ». L’enfant peut agir directement ou avec l’aide d’un parent.
+Secret Clubhouse permet l’exercice des droits depuis l’interface authentifiée et par e-mail à `contact@secret-clubhouse.fr`. Le parcours intégré est disponible au parent dans « Gestion → Données et droits RGPD », au proche autorisé depuis son propre compte adulte authentifié et à l’enfant dans « Profil → Mes données et mes droits ». L’enfant peut agir directement ou avec l’aide d’un parent.
 
 ## Actions immédiates
 
-- L’export JSON lisible couvre le compte, la famille, les contacts, demandes de contact, messages écrits par la personne, progression Clubhouse, jeux, appels, inscriptions de notification et demandes RGPD. Il exclut les hashes de mot de passe, jetons, endpoints et secrets.
-- Lorsqu’un parent exporte les données d’un enfant, le contenu d’une conversation enfant–ami est masqué si ce parent n’est pas lui-même participant.
+- L’export JSON lisible couvre le compte, la famille, les sessions et appareils (libellé général et dates seulement), les consentements et événements légaux, les accès de proche autorisé avec leurs enfants et permissions par famille, les contacts, demandes de contact, blocages de contacts, toutes les conversations avec leur type (fratrie, famille, parents, ami), les retraits de conversation, les messages écrits par la personne, la progression Clubhouse, les jeux, appels, inscriptions de notification et demandes RGPD. Il exclut les hashes de mot de passe, jetons, identifiants d’installation, endpoints et secrets.
+- Lorsqu’un parent exporte les données d’un enfant, le contenu d’une conversation enfant–ami ou entre frères et sœurs est masqué si ce parent n’est pas lui-même participant.
 - Le parent principal peut supprimer toute sa famille après contrôle du mot de passe et saisie de `SUPPRIMER MA FAMILLE`.
 - Un co-parent peut supprimer uniquement son propre compte après contrôle du mot de passe et saisie de `SUPPRIMER MON COMPTE`.
+- Un proche autorisé peut exporter ses propres données — y compris, pour chaque famille, le lien déclaré, les enfants et fonctions autorisés et, pour la catégorie « Autre proche », le seul résultat positif « âge vérifié » avec sa date — et supprimer son propre compte après contrôle du mot de passe et saisie de `SUPPRIMER MON COMPTE`. Cette suppression retire ses accès et conversations dans toutes les familles sans supprimer les données de ces familles ni de leurs enfants.
 - Le parent principal peut supprimer un enfant depuis sa gestion de profil. Un enfant peut aussi déposer sa propre demande d’effacement, qui est examinée en tenant compte de son âge et de son intérêt supérieur.
 
 ## Registre et délai
@@ -30,13 +31,13 @@ Une demande d’effacement ne peut pas être clôturée tant que le compte conce
 
 ## Limitation et opposition
 
-Le responsable peut appliquer une limitation à la suite d’une demande de limitation ou d’opposition. PostgreSQL porte la date et le motif sur le compte. Tant que la limitation est active, l’API refuse avec le statut HTTP 423 les conversations, médias, présence, appels, jeux, notifications et mutations de profil. Seuls restent disponibles l’identification du compte, l’export, le suivi des droits et la suppression.
+Le responsable peut appliquer une limitation à la suite d’une demande de limitation ou d’opposition. PostgreSQL porte la date et le motif sur le compte. Tant que la limitation est active, l’API refuse avec le statut HTTP 423 les conversations, médias, présence, appels, jeux, notifications et mutations de profil. Seuls restent disponibles, par une liste explicite méthode-chemin, l’identification du compte, l’export, le suivi des droits, le contact vie privée, la déconnexion et la suppression. La limitation bloque aussi les traitements entrants : un message, média, appel, jeu ou demande de contact destiné au compte limité est refusé et l’expéditeur reçoit seulement une réponse neutre d’indisponibilité.
 
 La limitation peut être levée seulement par une action tracée du responsable. Son application et sa levée apparaissent dans la chronologie de la demande.
 
 ## Effacement et sauvegardes
 
-Chaque suppression explicite crée avant l’effacement actif une consigne `erasure_tombstones` contenant les seuls identifiants internes à supprimer, une échéance de sauvegarde à sept jours et une expiration à trente jours. La suppression retire les conversations concernées, les comptes et leurs données en cascade. Le registre minimal de la demande reste conservé selon la durée ci-dessus.
+Chaque suppression explicite crée avant l’effacement actif une consigne `erasure_tombstones` contenant les seuls identifiants internes à supprimer, une échéance de sauvegarde à sept jours et une expiration à trente jours. La suppression retire les conversations concernées — y compris les conversations entre frères et sœurs d’un enfant supprimé —, les comptes et leurs données en cascade, dont les blocages, retraits de conversation et petits noms privés liés à ces comptes. Le registre minimal de la demande reste conservé selon la durée ci-dessus.
 
 Une restauration Render crée une base distincte. Avant sa remise en service :
 

@@ -1,6 +1,6 @@
 # Registre simplifié des sous-traitants et transferts
 
-Version regroupée mise à jour le 25 juillet 2026 — responsable du suivi : Mickael Thorez.
+Version regroupée mise à jour le 3 décembre 2026 — responsable du suivi : Mickael Thorez. Cette mise à jour n’ajoute aucune nouvelle preuve de vérification : elle constate seulement que les échéances de recontrôle ci-dessous sont dépassées.
 
 Ce registre couvre les cinq familles de fournisseurs utilisées ou prévues par Secret Clubhouse. Il complète l’AIPD, le registre des bases légales et la politique de conservation.
 
@@ -132,14 +132,16 @@ Une décision d’adéquation DPF effectivement applicable dispense d’AITD fon
 
 ## 10. Recontrôles
 
-| Contrôle | Échéance maximale |
-|---|---|
-| Microsoft DPF pour WNS | 5 septembre 2026 |
-| Google DPF pour FCM/Web Push | 13 septembre 2026 |
-| Cloudflare DPF pour Realtime | 23 septembre 2026 |
-| Render DPF | 12 octobre 2026 |
+**Recontrôles échus — à réaliser avant toute activation.** Au 3 décembre 2026, aucune preuve de réalisation de ces recontrôles n’est archivée.
 
-Ces dates sont des échéances de recontrôle, pas des dates de conformité automatique.
+| Contrôle | Échéance maximale | État au 3 décembre 2026 |
+|---|---|---|
+| Microsoft DPF pour WNS | 5 septembre 2026 | Échu — à réaliser avant toute activation |
+| Google DPF pour FCM/Web Push | 13 septembre 2026 | Échu — à réaliser avant toute activation |
+| Cloudflare DPF pour Realtime | 23 septembre 2026 | Échu — à réaliser avant toute activation |
+| Render DPF | 12 octobre 2026 | Échu — à réaliser avant toute activation |
+
+Ces dates sont des échéances de recontrôle, pas des dates de conformité automatique. Un recontrôle échu ne vaut ni confirmation ni retrait du mécanisme de transfert : il doit être réalisé et daté avant toute activation ou extension du flux concerné.
 
 ## 11. Clôture de A03
 

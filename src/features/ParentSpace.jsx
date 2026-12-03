@@ -19,6 +19,7 @@ import { PencilSimple } from "@phosphor-icons/react/PencilSimple";
 import { Phone } from "@phosphor-icons/react/Phone";
 import { Plus } from "@phosphor-icons/react/Plus";
 import { Shield } from "@phosphor-icons/react/Shield";
+import { Prohibit } from "@phosphor-icons/react/Prohibit";
 import { ShieldCheck } from "@phosphor-icons/react/ShieldCheck";
 import { SignOut } from "@phosphor-icons/react/SignOut";
 import { Trash } from "@phosphor-icons/react/Trash";
@@ -742,7 +743,64 @@ export function TrustedAdultDashboard({ adult, family, children = [], unreadMess
   );
 }
 
-export function ParentDashboard({ activeSection, onChangeSection, parentName, family, children, child, features, onSelectChild, onAddChild, onEditChild, onMessageChild, settings, onToggleSetting, schedule, contactRequests = [], contactRelationships = [], contactRequestBusyId = "", contactRequestError = "", onRespondToContactRequest, onRetryContactRequests, unreadMessages, onOpenMessages, onOpenGames, onOpenFamilyParents, onOpenContactIds, onOpenPassword, onOpenSessions, onOpenDataRights, onEditSchedule, onLogout }) {
+// Contacts externes approuvés de la famille : un parent peut bloquer ou
+// débloquer chacun d’eux à tout moment, sans que la personne soit prévenue.
+function ApprovedContactsSection({ contactRelationships, currentAccountId, onToggleContactBlock }) {
+  const [busyKey, setBusyKey] = useState("");
+  const [error, setError] = useState("");
+  const blockedCount = contactRelationships.filter((relationship) => relationship.blocked).length;
+  const toggle = async (relationship) => {
+    const key = `${relationship.account.id}:${relationship.contact.id}`;
+    setBusyKey(key);
+    setError("");
+    try {
+      await onToggleContactBlock?.(relationship, !relationship.blocked);
+    } catch (toggleError) {
+      setError(toggleError?.message || "Cette action n’a pas pu être enregistrée.");
+    } finally {
+      setBusyKey("");
+    }
+  };
+  return (
+    <section className="parent-section" aria-labelledby="approved-contacts-title">
+      <details className="parent-settings-disclosure">
+        <summary>
+          <span><Prohibit size={18} weight="bold" /></span>
+          <span>
+            <strong id="approved-contacts-title">Contacts approuvés</strong>
+            <small>{contactRelationships.length} contact{contactRelationships.length > 1 ? "s" : ""}{blockedCount ? ` · ${blockedCount} bloqué${blockedCount > 1 ? "s" : ""}` : ""} · bloquer ou débloquer</small>
+          </span>
+          <CaretRight size={17} weight="bold" aria-hidden="true" />
+        </summary>
+        {error && <div className="request-sync-error" role="alert"><Shield size={17} weight="fill" /><span>{error}</span></div>}
+        <ul className="approved-contact-list">
+          {contactRelationships.map((relationship) => {
+            const key = `${relationship.account.id}:${relationship.contact.id}`;
+            return (
+              <li key={key} className={relationship.blocked ? "is-blocked" : ""}>
+                <span className="request-avatar" aria-hidden="true">{relationship.contact.name?.trim().charAt(0).toUpperCase() || "?"}</span>
+                <span className="approved-contact-list__copy">
+                  <strong>{relationship.contact.name}</strong>
+                  <small>{relationship.account.role === "child"
+                    ? `Ami de ${relationship.account.name}`
+                    : relationship.account.id === currentAccountId ? "Votre contact adulte" : `Contact de ${relationship.account.name}`}{relationship.blocked ? " · Bloqué" : ""}</small>
+                </span>
+                {/* Un co-parent ne bloque pas les contacts adultes personnels de l’autre parent. */}
+                {(relationship.account.role === "child" || relationship.account.id === currentAccountId) && (
+                  <button type="button" disabled={busyKey === key} onClick={() => void toggle(relationship)}>
+                    {busyKey === key ? "…" : relationship.blocked ? "Débloquer" : "Bloquer"}
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </details>
+    </section>
+  );
+}
+
+export function ParentDashboard({ activeSection, onChangeSection, parentName, family, children, child, features, onSelectChild, onAddChild, onEditChild, onMessageChild, settings, onToggleSetting, schedule, contactRequests = [], contactRelationships = [], contactRequestBusyId = "", contactRequestError = "", onRespondToContactRequest, onToggleContactBlock, currentAccountId = "", onRetryContactRequests, unreadMessages, onOpenMessages, onOpenGames, onOpenFamilyParents, onOpenContactIds, onOpenPassword, onOpenSessions, onOpenDataRights, onEditSchedule, onLogout }) {
   const notificationsEnabled = Capacitor.isNativePlatform()
     ? features?.nativePush === true
     : features?.webPush === true;
@@ -755,8 +813,12 @@ export function ParentDashboard({ activeSection, onChangeSection, parentName, fa
   const selectedChildRequests = child
     ? incomingRequests.filter((request) => request.requester.id === child.id || request.target.id === child.id)
     : [];
+  // Les contacts bloqués ne comptent plus parmi les contacts « approuvés » actifs.
   const selectedChildContacts = child
-    ? contactRelationships.filter((relationship) => relationship.account.id === child.id)
+    ? contactRelationships.filter((relationship) => relationship.account.id === child.id && !relationship.blocked)
+    : [];
+  const selectedChildBlockedContacts = child
+    ? contactRelationships.filter((relationship) => relationship.account.id === child.id && relationship.blocked)
     : [];
   const renderContactRequest = (request) => {
     const isIncoming = request.direction === "incoming";
@@ -798,7 +860,7 @@ export function ParentDashboard({ activeSection, onChangeSection, parentName, fa
         {!child && (
           <section className="empty-family-card" aria-labelledby="empty-family-title">
             <span><UserPlus size={34} weight="fill" /></span>
-            <div><span>Première étape</span><h2 id="empty-family-title">Ajoutez votre premier enfant</h2><p>Créez un identifiant privé adapté aux 6–13 ans. Aucun numéro de téléphone ne sera demandé.</p></div>
+            <div><span>Première étape</span><h2 id="empty-family-title">Ajoutez votre premier enfant</h2><p>Créez un pseudo et un mot de passe privés, adaptés aux 6–13 ans. Aucun numéro de téléphone ne sera demandé.</p></div>
             <button className="primary-button" type="button" onClick={onAddChild}><Plus size={18} weight="bold" /> Créer un profil enfant</button>
           </section>
         )}
@@ -827,7 +889,7 @@ export function ParentDashboard({ activeSection, onChangeSection, parentName, fa
           <Avatar person={child} size="parent-child" />
           <div><span>Enfant actuellement sélectionné</span><strong>{child.name}</strong><small>@{child.username} · {child.age} ans · {child.status === "active" ? "Compte actif" : "Compte en pause"}</small></div>
           <div className="child-overview__actions">
-            <button type="button" className="child-message-action" onClick={onMessageChild} aria-label={`Écrire à ${child.name}`} title={`Écrire à ${child.name}`}><ChatCircleDots size={20} weight="fill" /></button>
+            <button type="button" className="child-message-action" onClick={onMessageChild} disabled={child.status !== "active"} aria-label={child.status === "active" ? `Écrire à ${child.name}` : `${child.name} est en pause : réactivez son profil pour lui écrire`} title={child.status === "active" ? `Écrire à ${child.name}` : `${child.name} est en pause`}><ChatCircleDots size={20} weight="fill" /></button>
             <button type="button" className="child-edit-button" onClick={onEditChild} aria-label={`Modifier le profil de ${child.name}`} title="Modifier le profil"><PencilSimple size={19} weight="bold" /></button>
           </div>
         </section>
@@ -851,9 +913,15 @@ export function ParentDashboard({ activeSection, onChangeSection, parentName, fa
           <div className="parent-section__title">
             <div><span className="section-icon section-icon--sun"><Bell size={19} weight="fill" /></span><div><h2 id="activity-title">Activité récente</h2><p>Un résumé qui respecte ses conversations.</p></div></div>
           </div>
-          <div className="activity-row"><CheckCircle size={19} weight="fill" /><span><strong>Aucun signalement</strong><small>Ces 7 derniers jours</small></span></div>
+          {(() => {
+            // Donnée réelle : contacts bloqués pour cet enfant (aucun faux « signalement »).
+            const blockedContacts = selectedChildBlockedContacts.length;
+            return blockedContacts
+              ? <div className="activity-row"><Prohibit size={19} weight="bold" /><span><strong>{blockedContacts} contact{blockedContacts > 1 ? "s" : ""} bloqué{blockedContacts > 1 ? "s" : ""}</strong><small>Débloquez à tout moment dans « Gestion › Contacts approuvés »</small></span></div>
+              : <div className="activity-row"><CheckCircle size={19} weight="fill" /><span><strong>Aucun contact bloqué</strong><small>Tous ses contacts approuvés peuvent lui écrire</small></span></div>;
+          })()}
           <div className="activity-row"><UsersThree size={19} weight="fill" /><span><strong>{selectedChildContacts.length} contact{selectedChildContacts.length > 1 ? "s" : ""} approuvé{selectedChildContacts.length > 1 ? "s" : ""}</strong><small>Relations autorisées pour {child.name}</small></span></div>
-          <div className="privacy-note"><LockKey size={16} weight="fill" /> Le contenu des messages reste privé. Vous voyez uniquement les alertes de sécurité.</div>
+          <div className="privacy-note"><LockKey size={16} weight="fill" /> Le contenu des messages reste privé : vous voyez seulement ses contacts et leur état.</div>
         </section>}
 
         {child && <section className="parent-now" aria-labelledby="parent-now-title">
@@ -914,13 +982,13 @@ export function ParentDashboard({ activeSection, onChangeSection, parentName, fa
             <div><small>Ajouter un ami</small><h2 id="parent-help-contacts-title">Deux familles valident la demande</h2></div>
           </div>
           <ol className="parent-help-steps">
-            <li><span>1</span><div><strong>L’enfant saisit l’identifiant privé</strong><p>Il utilise le code exact commençant par SC-. Il n’existe ni recherche publique ni ajout par numéro de téléphone.</p></div></li>
-            <li><span>2</span><div><strong>Son parent retrouve directement la demande</strong><p>Après connexion, « Demande pour [prénom] » s’ouvre avec le bon profil déjà verrouillé. Il reste seulement à confirmer l’envoi.</p></div></li>
+            <li><span>1</span><div><strong>L’enfant saisit l’identifiant de contact de son ami</strong><p>Il utilise le code exact commençant par SC-. Il n’existe ni recherche publique ni ajout par numéro de téléphone.</p></div></li>
+            <li><span>2</span><div><strong>Son parent reçoit la demande dans leur conversation</strong><p>Le bouton « Vérifier et envoyer la demande » ouvre « Demande pour [prénom] » avec le bon profil déjà verrouillé. Il reste seulement à confirmer l’envoi.</p></div></li>
             <li><span>3</span><div><strong>La demande apparaît dans « Envoyées »</strong><p>Elle reste visible avec la mention « En attente de l’autre famille » et ne demande plus d’action à votre famille.</p></div></li>
             <li><span>4</span><div><strong>L’autre famille la retrouve dans « À valider »</strong><p>Un parent ou coparent de l’enfant destinataire accepte ou refuse depuis son espace protégé.</p></div></li>
             <li><span>5</span><div><strong>Le contact devient disponible</strong><p>Après acceptation seulement, la relation et la conversation privée entre les deux enfants sont créées.</p></div></li>
           </ol>
-          <div className="parent-help-callout"><LockKey size={18} weight="fill" /><p>Un identifiant personnel, invalide, déjà en attente, déjà approuvé ou appartenant à la même famille est refusé. Un enfant peut uniquement demander l’ajout d’un autre enfant.</p></div>
+          <div className="parent-help-callout"><LockKey size={18} weight="fill" /><p>Un identifiant personnel, invalide, déjà en attente, déjà approuvé ou appartenant à la même famille est refusé. Un enfant peut uniquement demander l’ajout d’un autre enfant. Les frères et sœurs n’ont besoin d’aucune demande : leur conversation privée est créée automatiquement avec chaque profil enfant, et vous ne voyez pas son contenu.</p></div>
           <button type="button" className="parent-help-action" onClick={onOpenMessages}><ChatCircleDots size={19} weight="fill" /> Ouvrir les conversations</button>
         </section>
 
@@ -932,6 +1000,7 @@ export function ParentDashboard({ activeSection, onChangeSection, parentName, fa
             </div>
             <ul className="parent-help-list">
               <li><CheckCircle size={17} weight="fill" /><span><strong>Contacts approuvés</strong><small>Messages, appels et jeux restent limités aux relations autorisées.</small></span></li>
+              <li><Prohibit size={17} weight="bold" /><span><strong>Bloquer un contact</strong><small>Votre enfant peut bloquer un ami depuis la conversation, et vous pouvez bloquer ou débloquer tout contact extérieur dans « Gestion ». La personne n’est pas prévenue et ne peut plus écrire, appeler ni jouer. La famille ne peut pas être bloquée.</small></span></li>
               <li><Clock size={17} weight="fill" /><span><strong>Horaires séparés</strong><small>Messages, appels audio et vidéo suivent les plages définies pour chaque enfant.</small></span></li>
               <li><PencilSimple size={17} weight="fill" /><span><strong>Partage de médias</strong><small>Photos et vidéos restent bloquées tant que vous ne les avez pas autorisées.</small></span></li>
             </ul>
@@ -997,7 +1066,7 @@ export function ParentDashboard({ activeSection, onChangeSection, parentName, fa
         {!child && (
           <section className="empty-family-card" aria-labelledby="empty-family-management-title">
             <span><UserPlus size={34} weight="fill" /></span>
-            <div><span>Première étape</span><h2 id="empty-family-management-title">Ajoutez votre premier enfant</h2><p>Créez un identifiant privé adapté aux 6–13 ans. Aucun numéro de téléphone ne sera demandé.</p></div>
+            <div><span>Première étape</span><h2 id="empty-family-management-title">Ajoutez votre premier enfant</h2><p>Créez un pseudo et un mot de passe privés, adaptés aux 6–13 ans. Aucun numéro de téléphone ne sera demandé.</p></div>
             <button className="primary-button" type="button" onClick={onAddChild}><Plus size={18} weight="bold" /> Créer un profil enfant</button>
           </section>
         )}
@@ -1032,6 +1101,8 @@ export function ParentDashboard({ activeSection, onChangeSection, parentName, fa
                 </section>
               </div>
             </section>
+
+            {contactRelationships.length > 0 && <ApprovedContactsSection contactRelationships={contactRelationships} currentAccountId={currentAccountId} onToggleContactBlock={onToggleContactBlock} />}
 
             {child && <section className="parent-section" aria-labelledby="safety-title">
               <div className="parent-section__title">
@@ -1443,17 +1514,17 @@ export function ScheduleModal({ childName, schedule, onClose, onSave }) {
           <div className="auto-reply-setting__heading">
             <span className="schedule-channel__icon"><ChatCircleDots size={19} weight="fill" /></span>
             <span className="schedule-channel__copy"><strong>Réponse automatique</strong><small>Messages et appels refusés pendant le mode calme</small></span>
-            <button type="button" className="schedule-channel__switch" role="switch" aria-checked={draft.autoReply.enabled} aria-label="Réponse automatique activée" onClick={() => setDraft((current) => ({ ...current, autoReply: { ...current.autoReply, enabled: !current.autoReply.enabled } }))} disabled={!draft.enabled}>
+            <button type="button" className="schedule-channel__switch" role="switch" aria-checked={draft.autoReply.enabled} aria-label="Réponse automatique hors horaires" onClick={() => setDraft((current) => ({ ...current, autoReply: { ...current.autoReply, enabled: !current.autoReply.enabled } }))} disabled={!draft.enabled}>
               <span className={`toggle ${draft.autoReply.enabled ? "is-on" : ""}`} aria-hidden="true"><span /></span>
             </button>
           </div>
-          <label className="auto-reply-message"><span>Message envoyé</span><textarea value={draft.autoReply.message} onChange={(event) => setDraft((current) => ({ ...current, autoReply: { ...current.autoReply, message: event.target.value.slice(0, 140) } }))} maxLength={140} rows={3} aria-label="Message automatique" disabled={!draft.enabled || !draft.autoReply.enabled} /><small>{draft.autoReply.message.length}/140</small></label>
+          <label className="auto-reply-message"><span>Message envoyé</span><textarea value={draft.autoReply.message} onChange={(event) => setDraft((current) => ({ ...current, autoReply: { ...current.autoReply, message: event.target.value.slice(0, 240) } }))} maxLength={240} rows={3} aria-label="Message automatique" disabled={!draft.enabled || !draft.autoReply.enabled} /><small>{draft.autoReply.message.length}/240</small></label>
           <div className="auto-reply-preview"><span>Automatique</span><p>{draft.autoReply.message || "Aucun message renseigné."}</p></div>
         </section>
 
         <button className="copy-hours-button" type="button" onClick={copyMessageHours} disabled={!draft.enabled}><Clock size={16} weight="bold" /> Utiliser l’horaire des messages pour tout</button>
         <div className="schedule-note"><Clock size={17} weight="fill" /><span>Ces horaires suivent {scheduleTimeZoneLabel}, même si le téléphone voyage.</span></div>
-        <div className="schedule-note"><ShieldCheck size={17} weight="fill" /><span>En dehors de ces horaires, les messages attendent et les appels audio ou visio sont refusés. Le contact reçoit cette réponse automatique.</span></div>
+        <div className="schedule-note"><ShieldCheck size={17} weight="fill" /><span>En dehors de ces horaires, les messages et les appels audio ou visio sont refusés. L’expéditeur reçoit cette réponse automatique, au plus une fois par heure pour les messages.</span></div>
         {error && <p className="child-form-error" role="alert">{error}</p>}
         <div className="child-modal-actions"><button type="button" className="decline-button" onClick={onClose}>Annuler</button><button type="submit" className="primary-button"><CheckCircle size={18} weight="fill" /> Enregistrer</button></div>
       </form>

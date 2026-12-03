@@ -58,7 +58,7 @@ import { PublicHttpError, safeHttpErrorResponse } from "./http-errors.js";
 import { privacySafeNotificationPayload } from "./notifications/notification-privacy.js";
 import { initializeWebPushNotifications } from "./notifications/web-push-initialization.js";
 import { retentionPolicy } from "./retention/policy.js";
-import { buildClubhouseState } from "./clubhouse-progress.js";
+import { buildClubhouseState, selectClubhouseCatalog } from "./clubhouse-progress.js";
 import {
   authenticateSessionRequest,
   createAuthSession,
@@ -94,6 +94,7 @@ import {
 import { normalizeConversationContactAlias } from "./conversation-contact-alias.js";
 import { evaluateTrustedAdultBirthDate } from "../shared/trusted-adult-age.js";
 import {
+  isPrivateContactId,
   isValidChildUsername,
   normalizeChildUsername,
 } from "../src/child-username.js";
@@ -103,6 +104,10 @@ import {
   validateUploadedMediaFiles,
 } from "./media-validation.js";
 import { isAllowedDuringPrivacyRestriction } from "./privacy-restriction.js";
+import {
+  provisionFamilySiblingConversations,
+  provisionSiblingConversationsForAccount,
+} from "./family-sibling-conversations.js";
 import {
   authorizePlatformAdministrator,
   configuredPlatformAdminEmails,
@@ -766,6 +771,7 @@ async function acceptFamilyInvitation(token, parentId, { birthDate } = {}) {
         [parentId, invitation.id],
       );
       await provisionHouseholdParentConversations(client, parentId);
+      await provisionFamilyParentChildConversations(client, invitation.family_id);
       familyId = invitation.family_id;
       await client.query("commit");
     }
@@ -827,6 +833,9 @@ function normalizeChildProfile(body, current = null) {
   const color = body.color === undefined ? current?.avatar_color ?? "mint" : String(body.color);
   const status = body.status === undefined ? current?.status ?? "active" : String(body.status);
   const password = body.password === undefined || body.password === null ? "" : String(body.password);
+  if (/^sc\.\d{3}\.\d{3}\.\d{3}$/.test(username)) {
+    return { error: "Le pseudo privé ne peut pas reprendre un identifiant de contact SC-…" };
+  }
   if (name.length < 2 || !Number.isInteger(age) || age < 6 || age > 13 || !isValidChildUsername(username)) {
     return { error: "Vérifiez le prénom, l’âge et le pseudo de l’enfant." };
   }
@@ -904,7 +913,50 @@ async function assertAccountsActive(accountIds, executor = pool, lock = false) {
   assertChildPolicies(children);
 }
 
+// Une limitation RGPD bloque aussi le traitement des contenus destinés au
+// compte limité : personne ne peut lui écrire, l’appeler ou l’inviter.
+const restrictedRecipientMessage = "Ce contact est momentanément indisponible.";
+
+async function assertNoRestrictedAccounts(accountIds, executor = pool) {
+  const uniqueIds = [...new Set(accountIds.filter(Boolean))];
+  if (!uniqueIds.length) return;
+  const result = await executor.query(
+    `select 1 from accounts restricted_account
+     where restricted_account.id=any($1::uuid[]) and restricted_account.processing_restricted_at is not null
+     limit 1`,
+    [uniqueIds],
+  );
+  if (result.rowCount) throw httpError(403, restrictedRecipientMessage);
+}
+
+async function assertConversationHasNoRestrictedParticipant(conversationId, executor = pool) {
+  const result = await executor.query(
+    `select 1 from conversation_members restricted_member
+     join accounts restricted_account on restricted_account.id=restricted_member.account_id
+     where restricted_member.conversation_id=$1 and restricted_account.processing_restricted_at is not null
+     limit 1`,
+    [conversationId],
+  );
+  if (result.rowCount) throw httpError(403, restrictedRecipientMessage);
+}
+
+async function assertConversationNotBlocked(conversationId, executor = pool) {
+  const result = await executor.query(
+    `select 1 from account_blocks block
+     join conversation_members blocker_member
+       on blocker_member.account_id=block.account_id and blocker_member.conversation_id=$1
+     join conversation_members blocked_member
+       on blocked_member.account_id=block.blocked_account_id and blocked_member.conversation_id=$1
+     limit 1`,
+    [conversationId],
+  );
+  // Message neutre : la personne bloquée n’apprend pas qu’elle l’est.
+  if (result.rowCount) throw httpError(403, restrictedRecipientMessage);
+}
+
 async function assertConversationPolicy(conversationId, options = {}, executor = pool, lock = false) {
+  await assertConversationHasNoRestrictedParticipant(conversationId, executor);
+  await assertConversationNotBlocked(conversationId, executor);
   const children = await getConversationChildPolicies(conversationId, executor, lock);
   assertChildPolicies(children, options);
   return children;
@@ -1109,6 +1161,15 @@ registerSystemRoutes(app, {
   deploymentCommit: process.env.RENDER_GIT_COMMIT,
 });
 
+// Un identifiant d’URL mal formé ne doit jamais atteindre PostgreSQL (erreur
+// 22P02 transformée en « Erreur interne. ») : il est refusé proprement.
+for (const parameterName of ["id", "callId", "messageId", "gameId", "requestId"]) {
+  app.param(parameterName, (req, res, next, value) => {
+    if (!uuidPattern.test(String(value ?? ""))) return res.status(404).json({ error: "Élément introuvable." });
+    return next();
+  });
+}
+
 app.post("/api/auth/register", async (req, res) => {
   const { name, email, password } = req.body ?? {};
   const normalizedEmail = normalizeEmail(email);
@@ -1247,6 +1308,7 @@ app.post("/api/auth/register-with-invite", async (req, res) => {
         await provisionTrustedAdultChildConversations(client, account.id, invitation.family_id);
       } else {
         await provisionHouseholdParentConversations(client, account.id);
+        await provisionFamilyParentChildConversations(client, invitation.family_id);
       }
       const createdSession = await createSessionForRequest(client, req, account.id);
       await client.query("commit");
@@ -1272,6 +1334,14 @@ app.post("/api/auth/register-with-invite", async (req, res) => {
 app.post("/api/auth/login", async (req, res) => {
   const { email, username, password } = req.body ?? {};
   res.set("Cache-Control", "no-store");
+  // Un identifiant de contact SC-… n’est jamais un identifiant de connexion :
+  // refusé avant tout compteur, il n’alimente aucun blocage de pseudo.
+  if (!email && isPrivateContactId(username)) {
+    return res.status(400).json({
+      error: "Ce code SC sert seulement à ajouter un ami. Pour te connecter, utilise ton pseudo privé.",
+      contactIdLogin: true,
+    });
+  }
   const normalizedEmail = normalizeEmail(email);
   const normalizedUsername = normalizeChildUsername(username);
   const loginScopeKeys = createLoginScopeKeys({
@@ -1722,16 +1792,17 @@ app.delete("/api/account", requireAuth, async (req, res) => {
        for update`,
       [req.auth.sub],
     );
-    const membership = membershipResult.rows[0];
-    if (!membership) throw httpError(404, "Famille introuvable.");
-    if (membership.role === "primary" && (Number(membership.parent_count) > 1 || Number(membership.child_count) > 0)) {
+    // Un ancien co-parent retiré de sa famille garde un compte sans famille :
+    // il doit toujours pouvoir le supprimer.
+    const membership = membershipResult.rows[0] ?? null;
+    if (membership?.role === "primary" && (Number(membership.parent_count) > 1 || Number(membership.child_count) > 0)) {
       throw httpError(409, "Le parent principal doit supprimer toute la famille, ou retirer d’abord les autres profils.");
     }
 
     await recordCompletedErasure(client, {
       requesterId: req.auth.sub,
       subjectId: req.auth.sub,
-      familyId: membership.family_id,
+      familyId: membership?.family_id ?? null,
       accountIds: [req.auth.sub],
       details: "Suppression définitive du compte parent demandée depuis l’espace protégé.",
     });
@@ -1740,7 +1811,7 @@ app.delete("/api/account", requireAuth, async (req, res) => {
       [req.auth.sub],
     );
     await client.query("delete from accounts where id=$1", [req.auth.sub]);
-    if (membership.role === "primary") {
+    if (membership?.role === "primary") {
       await client.query("delete from families where id=$1", [membership.family_id]);
     }
     await client.query("commit");
@@ -1775,7 +1846,10 @@ app.delete("/api/family", requireAuth, async (req, res) => {
     const family = familyResult.rows[0];
     if (!family) throw httpError(403, "Seul le parent principal peut supprimer définitivement la famille.");
     const accountsResult = await client.query(
-      `select parent_id as id from family_memberships where family_id=$1
+      // Les co-parents possèdent leur propre compte : la suppression de la
+      // famille leur retire l’accès (adhésion supprimée en cascade) sans
+      // effacer leur compte ni leurs données personnelles sans leur accord.
+      `select parent_id as id from family_memberships where family_id=$1 and role='primary'
        union
        select child_id from family_children where family_id=$1`,
       [family.id],
@@ -2274,12 +2348,16 @@ app.post("/api/children", requireAuth, async (req, res) => {
       if (childFamilyResult.rows[0]?.family_id !== membership.family_id) {
         throw httpError(409, "Le profil enfant n’a pas pu être rattaché à cette famille.");
       }
+      await provisionFamilyParentChildConversations(client, membership.family_id);
+      await provisionFamilySiblingConversations(client, membership.family_id);
       await client.query("commit");
       return res.status(201).json({ child: await serializeAccount(result.rows[0]) });
     } catch (error) {
       await client.query("rollback");
       if (error.code === "23505" && error.constraint === "accounts_contact_id_key") continue;
-      if (error.code === "23505") return res.status(409).json({ error: "Ce pseudo privé est déjà utilisé. Choisissez-en un autre." });
+      if (error.code === "23505" && error.constraint === "accounts_child_username_unique") {
+        return res.status(409).json({ error: "Ce pseudo privé est déjà utilisé. Choisissez-en un autre." });
+      }
       throw error;
     } finally {
       client.release();
@@ -2305,14 +2383,25 @@ app.patch("/api/children/:id", requireAuth, async (req, res) => {
   if (!existing) return res.status(404).json({ error: "Profil enfant introuvable dans votre famille." });
   const normalized = normalizeChildProfile(req.body ?? {}, existing);
   if (normalized.error) return res.status(400).json({ error: normalized.error });
-  const { profile } = normalized;
-  const passwordHash = profile.password ? await bcrypt.hash(profile.password, 12) : existing.password_hash;
+  const newPasswordHash = normalized.profile.password ? await bcrypt.hash(normalized.profile.password, 12) : null;
   const client = await pool.connect();
   let updatedChild;
   let terminatedCalls = [];
   let revokedSessions = 0;
   try {
     await client.query("begin");
+    // Relecture verrouillée : deux modifications simultanées (par exemple
+    // deux parents) ne peuvent plus écraser les réglages l’une de l’autre.
+    const lockedResult = await client.query(
+      "select * from accounts where id=$1 and role='child' for update",
+      [req.params.id],
+    );
+    const locked = lockedResult.rows[0];
+    if (!locked) throw httpError(404, "Profil enfant introuvable dans votre famille.");
+    const lockedNormalized = normalizeChildProfile(req.body ?? {}, locked);
+    if (lockedNormalized.error) throw httpError(400, lockedNormalized.error);
+    const { profile } = lockedNormalized;
+    const passwordHash = newPasswordHash ?? locked.password_hash;
     const result = await client.query(
       `update accounts set password_hash=$1,display_name=$2,age=$3,username=$4,avatar_color=$5,status=$6,
        safety_settings=$7::jsonb,communication_schedule=$8::jsonb
@@ -2368,7 +2457,9 @@ app.patch("/api/children/:id", requireAuth, async (req, res) => {
     await client.query("commit");
   } catch (error) {
     await client.query("rollback").catch(() => undefined);
-    if (error.code === "23505") return res.status(409).json({ error: "Ce pseudo privé est déjà utilisé. Choisissez-en un autre." });
+    if (error.code === "23505" && error.constraint === "accounts_child_username_unique") {
+      return res.status(409).json({ error: "Ce pseudo privé est déjà utilisé. Choisissez-en un autre." });
+    }
     throw error;
   } finally {
     client.release();
@@ -2376,7 +2467,7 @@ app.patch("/api/children/:id", requireAuth, async (req, res) => {
   await Promise.allSettled(terminatedCalls.map((call) => notifyCallState(call)));
   res.json({
     child: await serializeAccount(updatedChild),
-    ...(profile.password ? { revokedSessions } : {}),
+    ...(newPasswordHash ? { revokedSessions } : {}),
   });
 });
 
@@ -2472,6 +2563,31 @@ app.post("/api/clubhouse/activities/:activityId/complete", requireAuth, requireA
     );
     const activity = activityResult.rows[0];
     if (!activity) throw httpError(404, "Cette activité Clubhouse n’existe pas.");
+    // Seules les activités du catalogue de la semaine (ou le défi du jour de
+    // cet enfant) rapportent des étoiles : un ancien défi sorti de la
+    // rotation ne peut pas être validé depuis un client resté sur une ancienne liste.
+    const [catalogRows, todayRow] = await Promise.all([
+      client.query(
+        `select activity.id,activity.reward,activity.kind,activity.rotation_rank,
+                activity.fixed_catalog,activity.daily_eligible,activity.unlock_id
+         from clubhouse_activities activity
+         where activity.active=true
+         order by activity.kind,activity.rotation_rank,activity.id`,
+      ),
+      client.query("select (now() at time zone $1)::date::text as today", [parentalTimeZone]),
+    ]);
+    const today = todayRow.rows[0].today;
+    const isInWeeklyCatalog = selectClubhouseCatalog(catalogRows.rows, today)
+      .some((catalogActivity) => catalogActivity.id === activityId);
+    if (!isInWeeklyCatalog) {
+      const dailyChallenge = await client.query(
+        "select 1 from clubhouse_daily_challenges where child_id=$1 and challenge_date=$2::date and activity_id=$3",
+        [req.auth.sub, today, activityId],
+      );
+      if (!dailyChallenge.rowCount) {
+        throw httpError(409, "Ce défi n’est plus au programme cette semaine. Choisis-en un autre dans le Clubhouse !");
+      }
+    }
 
     const existingResult = await client.query(
       `select activity_id
@@ -3041,6 +3157,42 @@ app.post("/api/family-conversations", requireAuth, async (req, res) => {
   }
 });
 
+// Crée, dès la création d’un compte, la conversation privée entre chaque
+// parent ou co-parent de la famille et chaque enfant. Idempotent.
+async function provisionFamilyParentChildConversations(executor, familyId) {
+  if (!familyId) return;
+  const pairs = await executor.query(
+    `select membership.parent_id,family_child.child_id
+     from family_memberships membership
+     join family_children family_child on family_child.family_id=membership.family_id
+     join accounts child on child.id=family_child.child_id and child.role='child'
+     where membership.family_id=$1
+     order by membership.parent_id,family_child.child_id`,
+    [familyId],
+  );
+  for (const pair of pairs.rows) {
+    await executor.query("select pg_advisory_xact_lock(hashtext($1),hashtext($2))", [pair.parent_id, pair.child_id]);
+    const existing = await executor.query(
+      "select conversation_id from family_conversations where parent_id=$1 and child_id=$2",
+      [pair.parent_id, pair.child_id],
+    );
+    let conversationId = existing.rows[0]?.conversation_id;
+    if (!conversationId) {
+      const conversation = await executor.query("insert into conversations(kind) values('child') returning id");
+      conversationId = conversation.rows[0].id;
+      await executor.query(
+        "insert into family_conversations(parent_id,child_id,conversation_id) values($1,$2,$3)",
+        [pair.parent_id, pair.child_id, conversationId],
+      );
+    }
+    await executor.query(
+      `insert into conversation_members(conversation_id,account_id) values($1,$2),($1,$3)
+       on conflict(conversation_id,account_id) do nothing`,
+      [conversationId, pair.parent_id, pair.child_id],
+    );
+  }
+}
+
 async function provisionTrustedAdultChildConversations(executor, adultId, familyId = null) {
   const pairs = await executor.query(
     `select access.adult_id as parent_id,access.child_id
@@ -3100,7 +3252,8 @@ async function ensureFamilyConversations(accountId) {
      union
      select access.adult_id as parent_id,access.child_id
      from family_trusted_adult_children access
-     where access.child_id=$1 and access.messages_enabled=true`,
+     where access.child_id=$1 and access.messages_enabled=true
+     order by parent_id,child_id`,
     [accountId],
   );
   if (!pairs.rowCount) return;
@@ -3177,6 +3330,34 @@ async function provisionHouseholdParentConversations(executor, accountId) {
   }
 }
 
+// Une relation approuvée doit toujours garder ses deux participants dans sa
+// conversation : on rétablit une adhésion manquante plutôt que de masquer
+// silencieusement la discussion d’un enfant.
+async function repairApprovedContactMemberships(accountId, executor = pool) {
+  await executor.query(
+    `insert into conversation_members(conversation_id,account_id)
+     select relationship.conversation_id,$1
+     from contact_relationships relationship
+     where $1 in (relationship.account_one_id,relationship.account_two_id)
+     on conflict(conversation_id,account_id) do nothing`,
+    [accountId],
+  );
+}
+
+async function ensureSiblingConversations(accountId) {
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await provisionSiblingConversationsForAccount(client, accountId);
+    await client.query("commit");
+  } catch (error) {
+    await client.query("rollback");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function ensureHouseholdParentConversations(accountId) {
   const client = await pool.connect();
   try {
@@ -3205,6 +3386,7 @@ function serializeConversationMessage(message, reactions = []) {
     isForwarded: Boolean(message.is_forwarded ?? message.isForwarded),
     reactions,
     createdAt: message.created_at ?? message.createdAt,
+    deletedAt: message.deleted_at ?? message.deletedAt ?? null,
     deliveryStatus: message.delivery_status ?? message.deliveryStatus ?? null,
     syncVersion: String(message.sync_version ?? message.syncVersion ?? "0"),
   };
@@ -3238,9 +3420,58 @@ async function serializeConversationMessages(messages, accountId, executor = poo
   ));
 }
 
-async function currentConversationSyncCursor(executor = pool) {
-  const result = await executor.query("select last_value::text as cursor from message_sync_version_seq");
-  return normalizeConversationSyncCursor(result.rows[0]?.cursor) ?? "0";
+// Filigrane sûr : la séquence n’est lue qu’une fois le verrou consultatif
+// obtenu en exclusif, c’est-à-dire quand aucune transaction qui a pris une
+// version (verrou partagé, voir next_message_sync_version) n’est encore en
+// cours. Sans cela, un envoi de média lent pouvait être dépassé par le curseur
+// d’un client et ne jamais lui être synchronisé. Le verrou est tenté sans
+// file d’attente pour ne jamais bloquer les écritures ; en cas d’échec
+// prolongé, le dernier filigrane sûr connu est réutilisé.
+let lastSafeConversationSyncCursor = null;
+const syncWatermarkAttempts = 20;
+const syncWatermarkRetryMs = 25;
+
+async function currentConversationSyncCursor() {
+  for (let attempt = 0; attempt < syncWatermarkAttempts; attempt += 1) {
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      const locked = await client.query("select pg_try_advisory_xact_lock(726210, 1) as locked");
+      if (locked.rows[0]?.locked) {
+        const result = await client.query("select last_value::text as cursor from message_sync_version_seq");
+        await client.query("commit");
+        const cursor = normalizeConversationSyncCursor(result.rows[0]?.cursor) ?? "0";
+        if (lastSafeConversationSyncCursor === null || BigInt(cursor) > BigInt(lastSafeConversationSyncCursor)) {
+          lastSafeConversationSyncCursor = cursor;
+        }
+        return lastSafeConversationSyncCursor;
+      }
+      await client.query("commit");
+    } catch (error) {
+      await client.query("rollback").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+    await new Promise((resolve) => setTimeout(resolve, syncWatermarkRetryMs));
+  }
+  if (lastSafeConversationSyncCursor !== null) return lastSafeConversationSyncCursor;
+  // Aucun filigrane connu (démarrage) : attente bornée du verrou exclusif.
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query("set local lock_timeout='5s'");
+    await client.query("select pg_advisory_xact_lock(726210, 1)");
+    const result = await client.query("select last_value::text as cursor from message_sync_version_seq");
+    await client.query("commit");
+    lastSafeConversationSyncCursor = normalizeConversationSyncCursor(result.rows[0]?.cursor) ?? "0";
+    return lastSafeConversationSyncCursor;
+  } catch (error) {
+    await client.query("rollback").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 async function listConversationSummaries(accountId, executor = pool) {
@@ -3270,6 +3501,7 @@ async function listConversationSummaries(accountId, executor = pool) {
         where unread_receipt.recipient_id=$1
           and unread_receipt.seen_at is null
           and unread_message.conversation_id=c.id
+          and unread_message.created_at>coalesce(removal.removed_at,'-infinity'::timestamptz)
       ) as unread_count,
       exists(
         select 1 from family_parent_conversations family_parent
@@ -3277,6 +3509,19 @@ async function listConversationSummaries(accountId, executor = pool) {
           select family_id from family_memberships where parent_id=$1
         )
       ) as is_family_member,
+      exists(
+        select 1 from family_sibling_conversations sibling
+        where sibling.conversation_id=c.id
+      ) as is_sibling,
+      exists(
+        select 1 from account_blocks block
+        where block.account_id=$1 and block.blocked_account_id=a.id
+      ) as blocked_by_me,
+      exists(
+        select 1 from account_blocks block
+        where block.account_id=$1 and block.blocked_account_id=a.id
+          and block.blocked_by_account_id is distinct from $1
+      ) as blocked_by_parent,
       latest_message.payload as latest_message,
       latest_message.created_at as latest_message_at
     from conversation_members mine
@@ -3286,6 +3531,8 @@ async function listConversationSummaries(accountId, executor = pool) {
     left join account_contact_aliases contact_alias
       on contact_alias.owner_account_id=mine.account_id
       and contact_alias.target_account_id=a.id
+    left join conversation_removals removal
+      on removal.conversation_id=c.id and removal.account_id=mine.account_id
     left join lateral (
       select latest.created_at, json_build_object(
         'id',latest.id,
@@ -3303,6 +3550,7 @@ async function listConversationSummaries(accountId, executor = pool) {
         'replyToMessageId',latest.reply_to_message_id,
         'isForwarded',latest.is_forwarded,
         'createdAt',latest.created_at,
+        'deletedAt',latest.deleted_at,
         'syncVersion',latest.sync_version,
         'deliveryStatus',case
           when latest.sender_id<>$1 then null
@@ -3320,10 +3568,14 @@ async function listConversationSummaries(accountId, executor = pool) {
       ) as payload
       from messages latest
       where latest.conversation_id=c.id
+        and latest.created_at>coalesce(removal.removed_at,'-infinity'::timestamptz)
       order by latest.created_at desc,latest.id desc
       limit 1
     ) latest_message on true
     where mine.account_id=$1
+      -- Une conversation retirée par ce compte ne réapparaît qu’avec un
+      -- message postérieur à son retrait.
+      and (removal.removed_at is null or latest_message.created_at is not null)
       and (
         not exists(select 1 from family_parent_conversations family_parent where family_parent.conversation_id=c.id)
         or exists(
@@ -3367,6 +3619,8 @@ async function markMessagesReceived(accountId, messageIds, executor = pool) {
 app.get("/api/conversations", requireAuth, requireActiveChild, async (req, res) => {
   await ensureFamilyConversations(req.auth.sub);
   if (req.auth.role === "parent") await ensureHouseholdParentConversations(req.auth.sub);
+  if (["parent", "child"].includes(req.auth.role)) await ensureSiblingConversations(req.auth.sub);
+  if (["parent", "child"].includes(req.auth.role)) await repairApprovedContactMemberships(req.auth.sub);
   const syncCursor = await currentConversationSyncCursor();
   const conversations = await listConversationSummaries(req.auth.sub);
   res.json({ conversations, syncCursor });
@@ -3432,7 +3686,7 @@ app.get("/api/conversations/sync", requireAuth, requireActiveChild, async (req, 
       message.body_ciphertext,message.media_name_ciphertext,message.media_type_ciphertext,
       message.content_encryption_version,message.content_encryption_key_id,
       message.message_kind,message.reply_to_message_id,message.is_forwarded,
-      message.created_at,message.sync_version,
+      message.created_at,message.deleted_at,message.sync_version,
       case
         when message.sender_id<>$1 then null
         else coalesce((
@@ -3448,7 +3702,10 @@ app.get("/api/conversations/sync", requireAuth, requireActiveChild, async (req, 
       end as delivery_status
     from conversation_members mine
     join messages message on message.conversation_id=mine.conversation_id
+    left join conversation_removals removal
+      on removal.conversation_id=mine.conversation_id and removal.account_id=mine.account_id
     where mine.account_id=$1
+      and message.created_at>coalesce(removal.removed_at,'-infinity'::timestamptz)
       and message.sync_version>$2::bigint
       and message.sync_version<=$3::bigint
       and (
@@ -3492,7 +3749,7 @@ app.get("/api/conversations/:id/messages", requireAuth, requireActiveChild, asyn
       message.body_ciphertext,message.media_name_ciphertext,message.media_type_ciphertext,
       message.content_encryption_version,message.content_encryption_key_id,
       message.message_kind,message.reply_to_message_id,message.is_forwarded,
-      message.created_at,message.sync_version,
+      message.created_at,message.deleted_at,message.sync_version,
       case
         when message.sender_id<>$1 then null
         else coalesce((
@@ -3508,9 +3765,22 @@ app.get("/api/conversations/:id/messages", requireAuth, requireActiveChild, asyn
       end as delivery_status
     from messages message
     where message.conversation_id=$2
+      and message.created_at>coalesce((
+        select removal.removed_at from conversation_removals removal
+        where removal.conversation_id=$2 and removal.account_id=$1
+      ),'-infinity'::timestamptz)
       and (
         $3::timestamptz is null
-        or (message.created_at,message.id)<($3::timestamptz,$4::uuid)
+        -- L’horodatage exact (microsecondes) du message repère est relu en
+        -- base : le curseur JSON n’en garde que les millisecondes, ce qui
+        -- sautait les messages créés dans la même milliseconde.
+        or (message.created_at,message.id)<(
+          coalesce(
+            (select anchor.created_at from messages anchor where anchor.id=$4::uuid and anchor.conversation_id=$2),
+            $3::timestamptz
+          ),
+          $4::uuid
+        )
       )
     order by message.created_at desc,message.id desc
     limit $5`, [
@@ -3637,7 +3907,9 @@ async function getVisibleContactRelationships(parentId, executor = pool) {
      )
      select relationship.conversation_id,relationship.created_at,
        mine.id as account_id,mine.display_name as account_name,mine.contact_id as account_contact_id,mine.role as account_role,
-       contact.id as contact_id,contact.display_name as contact_name,contact.contact_id as contact_contact_id,contact.role as contact_role
+       contact.id as contact_id,contact.display_name as contact_name,contact.contact_id as contact_contact_id,contact.role as contact_role,
+       exists(select 1 from account_blocks block
+         where block.account_id=mine.id and block.blocked_account_id=contact.id) as blocked
      from contact_relationships relationship
      join accounts mine on mine.id=case
        when relationship.account_one_id in (select account_id from managed_accounts) then relationship.account_one_id
@@ -3654,8 +3926,119 @@ async function getVisibleContactRelationships(parentId, executor = pool) {
     createdAt: row.created_at,
     account: { id: row.account_id, name: row.account_name, contactId: row.account_contact_id, role: row.account_role },
     contact: { id: row.contact_id, name: row.contact_name, contactId: row.contact_contact_id, role: row.contact_role },
+    blocked: Boolean(row.blocked),
   }));
 }
+
+// Bloquer / débloquer un contact externe approuvé. L’enfant le fait pour
+// lui-même ; un parent ou co-parent pour ses propres contacts adultes ou pour
+// un enfant de sa famille (forContactId). Les membres de la famille et les
+// proches autorisés ne sont jamais concernés : seules les relations approuvées
+// (contact_relationships) peuvent être bloquées. La personne bloquée n’est
+// jamais prévenue ; les parents de l’enfant reçoivent une alerte générique.
+async function resolveBlockParties(req, client) {
+  if (!["child", "parent"].includes(req.auth.role)) throw httpError(403, "Cette action n’est pas disponible pour ce compte.");
+  const contactId = String(req.body?.contactId ?? "").trim().toUpperCase();
+  const forContactId = String(req.body?.forContactId ?? "").trim().toUpperCase();
+  if (!/^SC-\d{3}-\d{3}-\d{3}$/.test(contactId)) throw httpError(400, "Identifiant de contact invalide.");
+  let subjectId = req.auth.sub;
+  let subjectRole = req.auth.role;
+  if (forContactId) {
+    if (req.auth.role !== "parent") throw httpError(403, "Seul un parent peut agir pour un autre profil.");
+    if (!/^SC-\d{3}-\d{3}-\d{3}$/.test(forContactId)) throw httpError(400, "Profil invalide.");
+    const subjectResult = await client.query(
+      `select account.id,account.role
+       from accounts account
+       where account.contact_id=$2 and (
+         account.id=$1
+         or exists(
+           select 1 from family_memberships membership
+           join family_children family_child on family_child.family_id=membership.family_id
+           where membership.parent_id=$1 and family_child.child_id=account.id
+         )
+       )`,
+      [req.auth.sub, forContactId],
+    );
+    if (!subjectResult.rowCount) throw httpError(404, "Ce profil n’appartient pas à votre famille.");
+    subjectId = subjectResult.rows[0].id;
+    subjectRole = subjectResult.rows[0].role;
+  }
+  const targetResult = await client.query("select id from accounts where contact_id=$1", [contactId]);
+  const target = targetResult.rows[0];
+  if (!target || target.id === subjectId) throw httpError(404, "Contact introuvable.");
+  const relationship = await client.query(
+    `select 1 from contact_relationships
+     where account_one_id=least($1::uuid,$2::uuid) and account_two_id=greatest($1::uuid,$2::uuid)`,
+    [subjectId, target.id],
+  );
+  if (!relationship.rowCount) {
+    throw httpError(400, "Seul un contact approuvé en dehors de la famille peut être bloqué.");
+  }
+  return { subjectId, subjectRole, targetId: target.id };
+}
+
+async function notifyFamilyAboutBlock(subjectId, actorId) {
+  const parents = await pool.query(
+    `select membership.parent_id
+     from family_children family_child
+     join family_memberships membership on membership.family_id=family_child.family_id
+     where family_child.child_id=$1`,
+    [subjectId],
+  );
+  await notifyAccounts(parents.rows.map((row) => row.parent_id).filter((id) => id !== actorId), {
+    title: "Secret Clubhouse",
+    body: "Un contact de votre enfant a été bloqué ou débloqué. Retrouvez le détail dans l’espace parent.",
+    notificationType: "contact-request",
+    tag: `contact-block-${subjectId}`,
+    url: "/?notification=contact-request",
+  });
+}
+
+async function updateContactBlock(req, res, shouldBlock) {
+  const client = await pool.connect();
+  let parties;
+  try {
+    await client.query("begin");
+    parties = await resolveBlockParties(req, client);
+    if (shouldBlock) {
+      await client.query(
+        `insert into account_blocks(account_id,blocked_account_id,blocked_by_account_id)
+         values($1,$2,$3)
+         on conflict(account_id,blocked_account_id) do nothing`,
+        [parties.subjectId, parties.targetId, req.auth.sub],
+      );
+      // Une saisie en cours de la personne bloquée disparaît aussitôt.
+      await client.query(
+        `delete from typing_states typing
+         using contact_relationships relationship
+         where relationship.account_one_id=least($1::uuid,$2::uuid)
+           and relationship.account_two_id=greatest($1::uuid,$2::uuid)
+           and typing.conversation_id=relationship.conversation_id`,
+        [parties.subjectId, parties.targetId],
+      );
+    } else {
+      await client.query(
+        "delete from account_blocks where account_id=$1 and blocked_account_id=$2",
+        [parties.subjectId, parties.targetId],
+      );
+    }
+    await client.query("commit");
+  } catch (error) {
+    await client.query("rollback").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+  if (parties.subjectRole === "child") {
+    await notifyFamilyAboutBlock(parties.subjectId, req.auth.sub).catch((error) => {
+      console.error(`[${req.requestId ?? "-"}] Alerte de blocage impossible`, error);
+    });
+  }
+  res.json({ blocked: shouldBlock });
+}
+
+app.post("/api/blocks", requireAuth, requireActiveChild, (req, res) => updateContactBlock(req, res, true));
+app.delete("/api/blocks", requireAuth, requireActiveChild, (req, res) => updateContactBlock(req, res, false));
 
 app.get("/api/contact-requests", requireAuth, async (req, res) => {
   if (req.auth.role !== "parent") return res.status(403).json({ error: "Accès réservé au compte parent." });
@@ -3714,8 +4097,13 @@ app.post("/api/contact-requests", requireAuth, async (req, res) => {
     const target = targetResult.rows[0];
     if (!target) throw httpError(404, "Aucun compte ne correspond à cet identifiant.");
     if (target.id === requester.id) throw httpError(400, "Vous ne pouvez pas vous ajouter vous-même.");
+    await assertNoRestrictedAccounts([requester.id, target.id], client);
     const targetFamilyId = target.role === "child" ? target.child_family_id : target.parent_family_id;
-    if (targetFamilyId === requesterMembership.family_id) throw httpError(400, "Cet identifiant appartient déjà à votre famille.");
+    if (targetFamilyId === requesterMembership.family_id) {
+      throw httpError(400, requester.role === "child" && target.role === "child"
+        ? "Ces enfants sont frères et sœurs : leur conversation privée existe déjà automatiquement."
+        : "Cet identifiant appartient déjà à votre famille.");
+    }
     if (requester.role !== target.role) {
       throw httpError(400, requester.role === "child"
         ? "Un profil enfant peut uniquement ajouter un autre enfant."
@@ -3789,12 +4177,23 @@ async function ensureApprovedContactConversation(firstAccountId, secondAccountId
      for update`,
     pair,
   );
-  if (existingRelationship.rowCount) return existingRelationship.rows[0].conversation_id;
+  if (existingRelationship.rowCount) {
+    const existingConversationId = existingRelationship.rows[0].conversation_id;
+    await executor.query(
+      `insert into conversation_members(conversation_id,account_id) values($1,$2),($1,$3)
+       on conflict(conversation_id,account_id) do nothing`,
+      [existingConversationId, pair[0], pair[1]],
+    );
+    return existingConversationId;
+  }
 
   const existingConversation = await executor.query(
     `select conversation.id
      from conversations conversation
      where conversation.kind=$3
+       and not exists(select 1 from family_sibling_conversations sibling where sibling.conversation_id=conversation.id)
+       and not exists(select 1 from family_conversations family where family.conversation_id=conversation.id)
+       and not exists(select 1 from family_parent_conversations family_parent where family_parent.conversation_id=conversation.id)
        and exists(
          select 1 from conversation_members member
          where member.conversation_id=conversation.id and member.account_id=$1
@@ -3838,7 +4237,13 @@ async function ensureApprovedContactConversation(firstAccountId, secondAccountId
     pair,
   );
   if (!confirmedRelationship.rowCount) throw httpError(409, "La relation de contact n’a pas pu être créée.");
-  return confirmedRelationship.rows[0].conversation_id;
+  const confirmedConversationId = confirmedRelationship.rows[0].conversation_id;
+  await executor.query(
+    `insert into conversation_members(conversation_id,account_id) values($1,$2),($1,$3)
+     on conflict(conversation_id,account_id) do nothing`,
+    [confirmedConversationId, pair[0], pair[1]],
+  );
+  return confirmedConversationId;
 }
 
 app.patch("/api/contact-requests/:requestId", requireAuth, async (req, res) => {
@@ -3968,7 +4373,8 @@ app.patch("/api/contact-requests/:requestId", requireAuth, async (req, res) => {
       );
       responsePayload = declined.rows[0];
       notifications.push({
-        accountIds: [...new Set([contactRequest.requester_id, contactRequest.requested_by_parent_id])],
+        // Seul le parent à l’origine de la demande est prévenu d’un refus.
+        accountIds: [contactRequest.requested_by_parent_id],
         title: "Demande de contact refusée",
         body: `${contactRequest.target_name} n’a pas accepté la demande de contact.`,
       });
@@ -3996,6 +4402,7 @@ app.patch("/api/contact-requests/:requestId", requireAuth, async (req, res) => {
         throw httpError(409, "Cette demande adulte doit être recréée par son auteur.");
       }
 
+      await assertNoRestrictedAccounts([contactRequest.requester_id, contactRequest.target_account_id], client);
       const conversationKind = contactRequest.requester_role === "child" ? "child" : "parent";
       const conversationId = await ensureApprovedContactConversation(
         contactRequest.requester_id,
@@ -4023,7 +4430,9 @@ app.patch("/api/contact-requests/:requestId", requireAuth, async (req, res) => {
       );
       responsePayload = approved.rows[0];
       notifications.push({
-        accountIds: [contactRequest.requester_id],
+        accountIds: contactRequest.requester_role === "child"
+          ? [contactRequest.requester_id, contactRequest.target_account_id]
+          : [contactRequest.requester_id],
         title: "Contact approuvé",
         body: `${contactRequest.target_name} a accepté la demande. La conversation est disponible.`,
         conversationId,
@@ -4269,7 +4678,10 @@ const gameSelect = `select g.*, p1.display_name as player_one_name, p1.contact_i
   from game_sessions g join accounts p1 on p1.id=g.player_one_id join accounts p2 on p2.id=g.player_two_id`;
 
 const currentGameRelationship = `(
-  exists(select 1 from contact_relationships relationship
+  not exists(select 1 from account_blocks block
+    where (block.account_id=g.player_one_id and block.blocked_account_id=g.player_two_id)
+      or (block.account_id=g.player_two_id and block.blocked_account_id=g.player_one_id))
+  and (exists(select 1 from contact_relationships relationship
     where relationship.account_one_id=least(g.player_one_id,g.player_two_id)
       and relationship.account_two_id=greatest(g.player_one_id,g.player_two_id))
   or exists(select 1 from family_memberships parent join family_children child using(family_id)
@@ -4284,11 +4696,14 @@ const currentGameRelationship = `(
       (access.adult_id=g.player_one_id and access.child_id=g.player_two_id)
       or (access.adult_id=g.player_two_id and access.child_id=g.player_one_id)
     ))
-)`;
+))`;
 
 async function canPlayTogether(accountId, opponentId, executor = pool) {
   const result = await executor.query(`select 1 where
-    exists(select 1 from contact_relationships relationship
+    not exists(select 1 from account_blocks block
+      where (block.account_id=$1 and block.blocked_account_id=$2)
+        or (block.account_id=$2 and block.blocked_account_id=$1))
+    and (exists(select 1 from contact_relationships relationship
       where relationship.account_one_id=least($1::uuid,$2::uuid)
         and relationship.account_two_id=greatest($1::uuid,$2::uuid))
     or exists(select 1 from family_memberships parent join family_children child using(family_id)
@@ -4301,13 +4716,45 @@ async function canPlayTogether(accountId, opponentId, executor = pool) {
       where access.games_enabled=true and (
         (access.adult_id=$1 and access.child_id=$2)
         or (access.adult_id=$2 and access.child_id=$1)
-      ))`, [accountId, opponentId]);
+      )))`, [accountId, opponentId]);
   return Boolean(result.rowCount);
 }
 
 async function ensureGameConversation(firstAccountId, secondAccountId, executor = pool) {
   const pair = [firstAccountId, secondAccountId].sort();
   await executor.query("select pg_advisory_xact_lock(hashtext($1),hashtext($2))", pair);
+  // Un proche autorisé ne discute avec un enfant que dans la conversation
+  // familiale enregistrée, soumise à ses permissions et supprimée avec son
+  // accès : jamais dans une conversation de jeu libre.
+  const relativePair = await executor.query(
+    `select adult.id as adult_id,child.id as child_id
+     from accounts adult join accounts child on child.id<>adult.id
+     where adult.id=any($1::uuid[]) and child.id=any($1::uuid[])
+       and adult.role='relative' and child.role='child'`,
+    [pair],
+  );
+  if (relativePair.rowCount) {
+    const { adult_id: adultId, child_id: childId } = relativePair.rows[0];
+    const registered = await executor.query(
+      "select conversation_id from family_conversations where parent_id=$1 and child_id=$2",
+      [adultId, childId],
+    );
+    let conversationId = registered.rows[0]?.conversation_id;
+    if (!conversationId) {
+      const conversation = await executor.query("insert into conversations(kind) values('child') returning id");
+      conversationId = conversation.rows[0].id;
+      await executor.query(
+        "insert into family_conversations(parent_id,child_id,conversation_id) values($1,$2,$3)",
+        [adultId, childId, conversationId],
+      );
+    }
+    await executor.query(
+      `insert into conversation_members(conversation_id,account_id) values($1,$2),($1,$3)
+       on conflict(conversation_id,account_id) do nothing`,
+      [conversationId, adultId, childId],
+    );
+    return conversationId;
+  }
   const existing = await executor.query(
     `select conversation.id
      from conversations conversation
@@ -4352,7 +4799,11 @@ async function ensureGameConversation(firstAccountId, secondAccountId, executor 
 
 app.get("/api/game-contacts", requireAuth, requireActiveChild, async (req, res) => {
   const result = await pool.query(`select distinct account.id,account.role,account.display_name,account.contact_id
-    from accounts account where account.id<>$1 and (
+    from accounts account where account.id<>$1
+      and not exists(select 1 from account_blocks block
+        where (block.account_id=$1 and block.blocked_account_id=account.id)
+          or (block.account_id=account.id and block.blocked_account_id=$1))
+      and (
       exists(select 1 from contact_relationships relationship
         where relationship.account_one_id=least($1::uuid,account.id)
           and relationship.account_two_id=greatest($1::uuid,account.id))
@@ -4371,9 +4822,34 @@ app.get("/api/game-contacts", requireAuth, requireActiveChild, async (req, res) 
   res.json({ contacts: result.rows.map((row) => ({ id: row.id, role: row.role, name: row.display_name, contactId: row.contact_id })) });
 });
 
+const emptyGameScore = () => ({ wins: 0, losses: 0, draws: 0 });
+const addGameScore = (target, row) => {
+  target.wins += Number(row.wins) || 0;
+  target.losses += Number(row.losses) || 0;
+  target.draws += Number(row.draws) || 0;
+  return target;
+};
+
+// Rows are grouped by opponent and game type; build the per-opponent score and the viewer's record.
+export function summarizeGameScores(rows) {
+  const byContact = new Map();
+  const byGameType = Object.fromEntries([...supportedGameTypes].map((gameType) => [gameType, emptyGameScore()]));
+  const total = emptyGameScore();
+  for (const row of rows) {
+    if (!byContact.has(row.contact_id)) byContact.set(row.contact_id, emptyGameScore());
+    addGameScore(byContact.get(row.contact_id), row);
+    if (byGameType[row.game_type]) addGameScore(byGameType[row.game_type], row);
+    addGameScore(total, row);
+  }
+  return {
+    scores: [...byContact].map(([contactId, score]) => ({ contactId, ...score })),
+    record: { total, byGameType },
+  };
+}
+
 app.get("/api/games", requireAuth, requireActiveChild, async (req, res) => {
   const participantFilter = "(g.player_one_id=$1 or g.player_two_id=$1)";
-  const [openGames, recentGames] = await Promise.all([
+  const [openGames, recentGames, pairScores] = await Promise.all([
     pool.query(
       `${gameSelect} where ${participantFilter} and g.status in ('pending','active')
        and ${currentGameRelationship} order by g.updated_at desc`,
@@ -4384,8 +4860,25 @@ app.get("/api/games", requireAuth, requireActiveChild, async (req, res) => {
        and ${currentGameRelationship} order by g.updated_at desc limit 20`,
       [req.auth.sub],
     ),
+    // Score per opponent, derived only from retained completed games: no extra data is stored.
+    pool.query(
+      `select opponent.contact_id,g.game_type,
+         count(*) filter (where g.winner_id=$1)::int as wins,
+         count(*) filter (where g.winner_id is not null and g.winner_id<>$1)::int as losses,
+         count(*) filter (where g.winner_id is null)::int as draws
+       from game_sessions g
+       join accounts opponent on opponent.id=case when g.player_one_id=$1 then g.player_two_id else g.player_one_id end
+       where ${participantFilter} and g.status='completed' and ${currentGameRelationship}
+       group by opponent.contact_id,g.game_type`,
+      [req.auth.sub],
+    ),
   ]);
-  res.json({ games: [...openGames.rows, ...recentGames.rows].map((game) => serializeGameForViewer(game, req.auth.sub)) });
+  const { scores, record } = summarizeGameScores(pairScores?.rows ?? []);
+  res.json({
+    games: [...openGames.rows, ...recentGames.rows].map((game) => serializeGameForViewer(game, req.auth.sub)),
+    scores,
+    record,
+  });
 });
 
 app.post("/api/games", requireAuth, requireActiveChild, async (req, res) => {
@@ -4401,6 +4894,16 @@ app.post("/api/games", requireAuth, requireActiveChild, async (req, res) => {
     opponent = opponentResult.rows[0];
     if (!opponent || opponent.id === req.auth.sub) throw httpError(404, "Contact introuvable.");
     await assertAccountsActive([req.auth.sub, opponent.id], client, true);
+    await assertNoRestrictedAccounts([opponent.id], client);
+    const blockedPair = await client.query(
+      `select 1 from account_blocks block
+       where (block.account_id=$1 and block.blocked_account_id=$2)
+         or (block.account_id=$2 and block.blocked_account_id=$1)
+       limit 1`,
+      [req.auth.sub, opponent.id],
+    );
+    // Même formulation neutre que pour les messages : aucun indice de blocage.
+    if (blockedPair.rowCount) throw httpError(403, restrictedRecipientMessage);
     if (!await canPlayTogether(req.auth.sub, opponent.id, client)) {
       throw httpError(403, "Ce contact doit appartenir à votre famille ou être approuvé avant de jouer.");
     }
@@ -4434,7 +4937,8 @@ app.post("/api/games", requireAuth, requireActiveChild, async (req, res) => {
   res.status(201).json({ game: serializeGameForViewer(game.rows[0], req.auth.sub) });
 });
 
-app.patch("/api/games/:gameId", requireAuth, async (req, res) => {
+app.patch("/api/games/:gameId", requireAuth, requireActiveChild, async (req, res) => {
+  if (!uuidPattern.test(req.params.gameId)) return res.status(404).json({ error: "Partie introuvable." });
   const action = req.body?.action;
   if (!["accept", "decline", "stop"].includes(action)) return res.status(400).json({ error: "Action de partie invalide." });
   const client = await pool.connect();
@@ -4471,6 +4975,7 @@ app.patch("/api/games/:gameId", requireAuth, async (req, res) => {
       }
       if (action === "accept") {
         await assertAccountsActive([game.player_one_id, game.player_two_id], client, true);
+    await assertNoRestrictedAccounts([game.player_one_id, game.player_two_id], client);
       }
       if (!await canPlayTogether(game.player_one_id, game.player_two_id, client)) {
         throw httpError(403, "Cette invitation n’est plus autorisée.");
@@ -4516,7 +5021,8 @@ app.patch("/api/games/:gameId", requireAuth, async (req, res) => {
   return res.json({ game: serializeGameForViewer(updatedGame, req.auth.sub) });
 });
 
-app.post("/api/games/:gameId/moves", requireAuth, async (req, res) => {
+app.post("/api/games/:gameId/moves", requireAuth, requireActiveChild, async (req, res) => {
+  if (!uuidPattern.test(req.params.gameId)) return res.status(404).json({ error: "Partie introuvable." });
   const client = await pool.connect();
   let nextPlayerId;
   let gameType;
@@ -4528,6 +5034,7 @@ app.post("/api/games/:gameId/moves", requireAuth, async (req, res) => {
     if (!game || ![game.player_one_id, game.player_two_id].includes(req.auth.sub)) { await client.query("rollback"); return res.status(404).json({ error: "Partie introuvable." }); }
     if (game.status !== "active" || game.current_player_id !== req.auth.sub) { await client.query("rollback"); return res.status(409).json({ error: "Ce n’est pas votre tour." }); }
     await assertAccountsActive([game.player_one_id, game.player_two_id], client, true);
+    await assertNoRestrictedAccounts([game.player_one_id, game.player_two_id], client);
     if (!await canPlayTogether(game.player_one_id, game.player_two_id, client)) {
       await client.query("rollback");
       return res.status(403).json({ error: "Cette partie n’est plus autorisée." });
@@ -4844,6 +5351,8 @@ app.post("/api/conversations/:id/calls", requireAuth, requireActiveChild, async 
       [req.params.id],
     );
     if (participantsResult.rowCount !== 2) throw httpError(409, "Cette conversation ne permet pas un appel privé à deux.");
+    await assertConversationHasNoRestrictedParticipant(req.params.id, client);
+    await assertConversationNotBlocked(req.params.id, client);
     const caller = participantsResult.rows.find((account) => account.id === req.auth.sub);
     const callee = participantsResult.rows.find((account) => account.id !== req.auth.sub);
     if (!caller || !callee) throw httpError(403, "Conversation non autorisée.");
@@ -4853,14 +5362,20 @@ app.post("/api/conversations/:id/calls", requireAuth, requireActiveChild, async 
     if (!callerPolicy.allowed) throw httpError(403, callerPolicy.reason);
     const calleePolicy = callPolicyForAccount(callee, channel);
     if (!calleePolicy.allowed) {
-      const schedule = normalizePolicyChild(callee).communication_schedule;
-      const shouldReply = schedule.autoReply?.enabled !== false && Boolean(neutralCallReply);
+      const normalizedCallee = normalizePolicyChild(callee);
+      const schedule = normalizedCallee.communication_schedule;
+      // Hors horaires seulement (pas pour un profil en pause), la réponse
+      // automatique est celle choisie par le parent, à défaut la phrase neutre.
+      const autoReplyText = String(schedule.autoReply?.message ?? "").trim() || neutralCallReply;
+      const shouldReply = normalizedCallee.status === "active"
+        && schedule.autoReply?.enabled !== false
+        && Boolean(autoReplyText);
       if (shouldReply) {
         await insertEncryptedAutomaticMessage(
           client,
           req.params.id,
           callee.id,
-          neutralCallReply,
+          autoReplyText,
         );
       }
       await client.query("commit");
@@ -4868,14 +5383,15 @@ app.post("/api/conversations/:id/calls", requireAuth, requireActiveChild, async 
       if (shouldReply) {
         await notifyAccounts([caller.id], {
           title: callee.display_name,
-          body: neutralCallReply,
+          body: autoReplyText,
           notificationType: "message",
           conversationId: req.params.id,
           tag: `conversation-${req.params.id}`,
           url: `/?notification=message&conversation=${encodeURIComponent(req.params.id)}`,
         });
       }
-      return res.status(409).json({ error: calleePolicy.reason, autoReplySent: shouldReply });
+      // L’appelant n’apprend ni la pause ni les horaires de l’enfant appelé.
+      return res.status(409).json({ error: restrictedRecipientMessage, autoReplySent: shouldReply });
     }
 
     const calleeAvailability = await getAccountAvailability(client, callee.id, {
@@ -5373,7 +5889,25 @@ async function assertTrustedAdultConversationPermission(conversationId, channel,
      where family_conversation.conversation_id=$1`,
     [conversationId],
   );
-  if (!result.rowCount) return;
+  if (!result.rowCount) {
+    // Fermeture par défaut : une conversation enfant–proche non enregistrée
+    // (ancienne conversation de jeu) n’accorde aucune permission.
+    const unregistered = await executor.query(
+      `select 1
+       from conversation_members adult_member
+       join accounts adult on adult.id=adult_member.account_id and adult.role='relative'
+       where adult_member.conversation_id=$1
+         and exists(
+           select 1 from conversation_members child_member
+           join accounts child on child.id=child_member.account_id and child.role='child'
+           where child_member.conversation_id=$1
+         )
+       limit 1`,
+      [conversationId],
+    );
+    if (unregistered.rowCount) throw httpError(403, "Cette conversation avec un proche n’est plus disponible.");
+    return;
+  }
   const access = result.rows[0];
   const allowed = channel === "video"
     ? access.video_calls_enabled
@@ -5393,13 +5927,84 @@ async function assertTrustedAdultConversationPermission(conversationId, channel,
   }
 }
 
+// Réponse automatique neutre quand un message arrive hors des horaires d’un
+// enfant destinataire : le texte est celui choisi par son parent, au plus une
+// fois par heure et par conversation, et une réponse automatique n’en
+// déclenche jamais d’autre (seuls les envois réels passent par ici).
+const messageAutoReplyCooldownMinutes = 60;
+
+async function sendOutOfHoursMessageAutoReply(conversationId, senderId) {
+  const children = await getConversationChildPolicies(conversationId);
+  const sender = children.find((child) => child.id === senderId);
+  if (sender && !evaluateChildPolicy(normalizePolicyChild(sender), { channel: "messages", timeZone: parentalTimeZone }).allowed) {
+    return false;
+  }
+  const recipient = children
+    .filter((child) => child.id !== senderId)
+    .map((child) => normalizePolicyChild(child))
+    .find((child) => child.status === "active"
+      && !evaluateChildPolicy(child, { channel: "messages", timeZone: parentalTimeZone }).allowed);
+  if (!recipient) return false;
+  const autoReply = recipient.communication_schedule?.autoReply;
+  const text = String(autoReply?.message ?? "").trim() || neutralCallReply;
+  if (autoReply?.enabled === false || !text) return false;
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query("select pg_advisory_xact_lock(hashtext('message-auto-reply'),hashtext($1))", [conversationId]);
+    const recent = await client.query(
+      `select 1 from messages
+       where conversation_id=$1 and sender_id=$2 and message_kind='automatic'
+         and created_at>now()-make_interval(mins => $3)
+       limit 1`,
+      [conversationId, recipient.id, messageAutoReplyCooldownMinutes],
+    );
+    if (recent.rowCount) {
+      await client.query("commit");
+      return false;
+    }
+    await insertEncryptedAutomaticMessage(client, conversationId, recipient.id, text);
+    await client.query("commit");
+  } catch (error) {
+    await client.query("rollback").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+  return true;
+}
+
 async function requireConversationMessagingAccess(req, res, next) {
   try {
     if (!await isConversationMember(req.auth.sub, req.params.id)) {
       return res.status(403).json({ error: "Conversation non autorisée." });
     }
     await assertTrustedAdultConversationPermission(req.params.id, "messages");
-    req.conversationChildPolicies = await assertConversationPolicy(req.params.id, { channel: "messages" });
+    // Limitation RGPD et blocage d’abord : jamais de réponse automatique au
+    // nom d’un compte limité ou dans une conversation bloquée.
+    await assertConversationHasNoRestrictedParticipant(req.params.id);
+    await assertConversationNotBlocked(req.params.id);
+    try {
+      req.conversationChildPolicies = await assertConversationPolicy(req.params.id, { channel: "messages" });
+    } catch (policyError) {
+      if (policyError?.statusCode !== 403) throw policyError;
+      const children = await getConversationChildPolicies(req.params.id);
+      const sender = children.find((child) => child.id === req.auth.sub);
+      const senderDecision = sender
+        ? evaluateChildPolicy(normalizePolicyChild(sender), { channel: "messages", timeZone: parentalTimeZone })
+        : { allowed: true };
+      // Si c’est la situation du destinataire qui bloque (pause, horaires), on
+      // ne révèle ni ses horaires ni sa pause : formulation neutre.
+      if (!senderDecision.allowed) throw policyError;
+      const isNewMessage = req.method === "POST" && /\/(messages|media)$/.test(req.path);
+      const autoReplySent = isNewMessage
+        ? await sendOutOfHoursMessageAutoReply(req.params.id, req.auth.sub).catch((error) => {
+          console.error(`[${req.requestId ?? "-"}] Réponse automatique hors horaires impossible`, error);
+          return false;
+        })
+        : false;
+      return res.status(403).json({ error: restrictedRecipientMessage, ...(autoReplySent ? { autoReplySent: true } : {}) });
+    }
     return next();
   } catch (error) {
     return next(error);
@@ -5409,7 +6014,11 @@ async function requireConversationMessagingAccess(req, res, next) {
 app.get("/api/conversations/:id/typing", requireAuth, requireActiveChild, async (req, res) => {
   if (!await isConversationMember(req.auth.sub, req.params.id)) return res.status(403).json({ error: "Conversation non autorisée." });
   await pool.query("delete from typing_states where conversation_id=$1 and expires_at<=now()", [req.params.id]);
-  const result = await pool.query(`select a.display_name from typing_states t join accounts a on a.id=t.account_id
+  // Le petit nom choisi par l’enfant s’applique aussi à « est en train d’écrire ».
+  const result = await pool.query(`select coalesce(contact_alias.alias,a.display_name) as display_name
+    from typing_states t join accounts a on a.id=t.account_id
+    left join account_contact_aliases contact_alias
+      on contact_alias.owner_account_id=$2 and contact_alias.target_account_id=a.id
     where t.conversation_id=$1 and t.account_id<>$2 and t.expires_at>now() limit 1`, [req.params.id, req.auth.sub]);
   res.json({ typing: Boolean(result.rowCount), name: result.rows[0]?.display_name ?? null });
 });
@@ -5502,6 +6111,70 @@ app.post("/api/conversations/:id/messages", requireAuth, requireActiveChild, req
     url: `/?notification=message&conversation=${encodeURIComponent(req.params.id)}`,
   });
   res.status(201).json({ message });
+});
+
+// Suppression par l’auteur : le contenu (texte, nom, type et octets du média)
+// est effacé immédiatement ; seule une trace vide, synchronisée à tous les
+// appareils, garde les identifiants techniques jusqu’à l’échéance initiale.
+app.delete("/api/conversations/:id/messages/:messageId", requireAuth, requireActiveChild, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    if (!await isConversationMember(req.auth.sub, req.params.id, client)) {
+      throw httpError(403, "Conversation non autorisée.");
+    }
+    const messageResult = await client.query(
+      `select id,sender_id,message_kind
+       from messages
+       where id=$1 and conversation_id=$2 and deleted_at is null
+       for update`,
+      [req.params.messageId, req.params.id],
+    );
+    const message = messageResult.rows[0];
+    if (!message) throw httpError(404, "Message introuvable.");
+    if (message.sender_id !== req.auth.sub || message.message_kind !== "user") {
+      throw httpError(403, "Seul l’auteur peut supprimer ce message.");
+    }
+    await client.query("delete from message_reactions where message_id=$1", [message.id]);
+    const deleted = await client.query(
+      `update messages
+       set deleted_at=clock_timestamp(),
+         body=null,media_name=null,media_type=null,media_data=null,
+         body_ciphertext=null,media_name_ciphertext=null,media_type_ciphertext=null,media_ciphertext=null,
+         content_encryption_version=0,content_encryption_key_id=null,
+         sync_version=next_message_sync_version()
+       where id=$1
+       returning id,conversation_id,sender_id,body,media_name,media_type,
+         body_ciphertext,media_name_ciphertext,media_type_ciphertext,
+         content_encryption_version,content_encryption_key_id,
+         message_kind,reply_to_message_id,is_forwarded,created_at,deleted_at,sync_version`,
+      [message.id],
+    );
+    await client.query("commit");
+    const [serialized] = await serializeConversationMessages(deleted.rows, req.auth.sub);
+    return res.json({ message: serialized });
+  } catch (error) {
+    await client.query("rollback").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+});
+
+// Retrait d’une conversation pour ce seul compte : l’historique de l’autre
+// participant ne change pas, et la conversation ne revient qu’avec un
+// message envoyé après ce retrait.
+app.delete("/api/conversations/:id", requireAuth, requireActiveChild, async (req, res) => {
+  if (!await isConversationMember(req.auth.sub, req.params.id)) {
+    throw httpError(403, "Conversation non autorisée.");
+  }
+  await pool.query(
+    `insert into conversation_removals(conversation_id,account_id,removed_at)
+     values($1,$2,clock_timestamp())
+     on conflict(conversation_id,account_id) do update set removed_at=excluded.removed_at`,
+    [req.params.id, req.auth.sub],
+  );
+  return res.status(204).end();
 });
 
 app.put("/api/conversations/:id/messages/:messageId/reaction", requireAuth, requireActiveChild, requireConversationMessagingAccess, async (req, res) => {
@@ -5630,6 +6303,8 @@ app.post("/api/conversations/:id/messages/:messageId/forward", requireAuth, requ
       client,
       true,
     );
+    // La destination doit aussi respecter les permissions d’un proche autorisé.
+    await assertTrustedAdultConversationPermission(targetConversationId, "messages", client);
     const id = crypto.randomUUID();
     const encrypted = encryptMessageContent({
       id,

@@ -46,7 +46,9 @@ export function selectClubhouseCatalog(catalogRows, today, rotatingChallengeCoun
   if (rotatingChallenges.length === 0) return normalized;
 
   const selectionCount = Math.min(rotatingChallengeCount, rotatingChallenges.length);
-  const weekIndex = Math.floor(isoDayNumber(today) / 7);
+  // Le 1er janvier 1970 était un jeudi : +3 aligne les semaines sur le lundi
+  // annoncé par daysUntilRotation/refreshesAt.
+  const weekIndex = Math.floor((isoDayNumber(today) + 3) / 7);
   const offset = ((weekIndex % rotatingChallenges.length) + rotatingChallenges.length) % rotatingChallenges.length;
   const selectedChallenges = Array.from(
     { length: selectionCount },

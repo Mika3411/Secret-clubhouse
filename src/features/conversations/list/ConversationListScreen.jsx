@@ -40,7 +40,26 @@ export function Hero({ child, onQr }) {
   );
 }
 
+function FirstFriendSteps({ onQr }) {
+  return (
+    <div className="empty-friends">
+      <span className="empty-friends__icon"><UserPlus size={24} weight="fill" /></span>
+      <div className="empty-friends__copy">
+        <strong>Tes amis arriveront bientôt ici</strong>
+        <ol>
+          <li><span>1</span><p>Partage ton QR ou ton identifiant.</p></li>
+          <li><span>2</span><p>Ton parent, puis celui de ton ami, disent oui.</p></li>
+        </ol>
+      </div>
+      <button type="button" onClick={onQr}><QrCode size={18} weight="bold" /> Ajouter ou partager</button>
+    </div>
+  );
+}
+
 export function FriendsStrip({ approvedFriends, onOpenFriend, onQr }) {
+  // Les frères et sœurs sont ajoutés automatiquement : l’explication pour
+  // ajouter un premier ami reste visible tant qu’aucun ami extérieur n’existe.
+  const hasExternalFriend = approvedFriends.some((friend) => !friend.isSibling);
   return (
     <section className="friends-strip" aria-labelledby="friends-title">
       <div className="section-title-row">
@@ -50,19 +69,7 @@ export function FriendsStrip({ approvedFriends, onOpenFriend, onQr }) {
         </div>
       </div>
       <div className="friend-list">
-        {approvedFriends.length === 0 && (
-          <div className="empty-friends">
-            <span className="empty-friends__icon"><UserPlus size={24} weight="fill" /></span>
-            <div className="empty-friends__copy">
-              <strong>Tes amis arriveront bientôt ici</strong>
-              <ol>
-                <li><span>1</span><p>Partage ton QR ou ton identifiant.</p></li>
-                <li><span>2</span><p>Un parent confirme la demande.</p></li>
-              </ol>
-            </div>
-            <button type="button" onClick={onQr}><QrCode size={18} weight="bold" /> Ajouter ou partager</button>
-          </div>
-        )}
+        {approvedFriends.length === 0 && <FirstFriendSteps onQr={onQr} />}
         {approvedFriends.map((friend) => {
           const availability = normalizePresenceAvailability(friend.availability);
           return (
@@ -73,6 +80,7 @@ export function FriendsStrip({ approvedFriends, onOpenFriend, onQr }) {
           );
         })}
       </div>
+      {approvedFriends.length > 0 && !hasExternalFriend && <FirstFriendSteps onQr={onQr} />}
     </section>
   );
 }

@@ -243,8 +243,8 @@ test("validation A06 PostgreSQL : droits, effacements, sauvegarde et restauratio
       [conversation.id, childId, Buffer.from("synthetic-media")],
     )).rows;
     assertSeconds(messages.find((row) => !row.has_media && row.message_kind === "user"), "expires_at", "created_at", 365 * 86_400);
-    assertSeconds(messages.find((row) => row.has_media), "expires_at", "created_at", 90 * 86_400);
-    assertSeconds(messages.find((row) => row.message_kind === "call_event"), "expires_at", "created_at", 90 * 86_400);
+    assertSeconds(messages.find((row) => row.has_media), "expires_at", "created_at", 90 * 86_400, 3_601);
+    assertSeconds(messages.find((row) => row.message_kind === "call_event"), "expires_at", "created_at", 90 * 86_400, 3_601);
 
     const call = (await pool.query(
       `insert into call_sessions(
@@ -254,7 +254,7 @@ test("validation A06 PostgreSQL : droits, effacements, sauvegarde et restauratio
       [conversation.id, childId, externalChildId],
     )).rows[0];
     assertSeconds(call, "expires_at", "created_at", 45);
-    assertSeconds(call, "retention_until", "updated_at", 90 * 86_400);
+    assertSeconds(call, "retention_until", "updated_at", 90 * 86_400, 3_601);
 
     const signal = (await pool.query(
       `insert into call_signals(

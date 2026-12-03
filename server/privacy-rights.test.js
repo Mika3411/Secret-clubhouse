@@ -42,6 +42,95 @@ function exportExecutor(requesterId, exportedSubject = subjectRow(requesterId)) 
     async query(sql) {
       const statement = String(sql);
       if (statement.includes("from accounts requester")) return { rows: [exportedSubject], rowCount: 1 };
+      if (statement.includes("from auth_sessions session")) {
+        assert.equal(/token_hash|device_id/.test(statement), false);
+        return {
+          rows: [{
+            device_label: "Téléphone Android",
+            client_type: "native",
+            created_at: "2026-07-01T10:00:00.000Z",
+            last_used_at: "2026-07-23T10:00:00.000Z",
+            expires_at: "2026-08-22T10:00:00.000Z",
+            revoked_at: null,
+          }],
+        };
+      }
+      if (statement.includes("from account_consent_preferences consent")) {
+        return {
+          rows: [{
+            purpose: "notifications",
+            concerns_subject: true,
+            concerned_name: exportedSubject.display_name,
+            given_by_subject_as_guardian: false,
+            subject_agreed_at: "2026-07-02T10:00:00.000Z",
+            subject_document_version: "notifications-v1",
+            guardian_agreed_at: "2026-07-02T10:05:00.000Z",
+            guardian_document_version: "notifications-v1",
+            guardian_name: "Mickael",
+            updated_at: "2026-07-02T10:05:00.000Z",
+          }],
+        };
+      }
+      if (statement.includes("from legal_events legal_event")) {
+        return {
+          rows: [{
+            event_type: "guardian_consent_granted",
+            purpose: "notifications",
+            legal_basis: "consent",
+            document_version: "notifications-v1",
+            evidence: { actorRole: "parent" },
+            concerns_subject: true,
+            acted_by_subject: false,
+            concerned_name: exportedSubject.display_name,
+            occurred_at: "2026-07-02T10:05:00.000Z",
+            retain_until: "2031-07-02T10:05:00.000Z",
+          }],
+        };
+      }
+      if (statement.includes("from family_trusted_adults trusted")) {
+        return {
+          rows: [{
+            family_name: "Famille test",
+            relationship_type: "family_friend",
+            joined_at: "2026-07-27T15:30:00.000Z",
+            children: [{
+              childName: "Lina",
+              messages: true,
+              audioCalls: true,
+              videoCalls: false,
+              games: true,
+              grantedAt: "2026-07-27T15:30:00.000Z",
+            }],
+          }],
+        };
+      }
+      if (statement.includes("from family_sibling_conversations sibling")) {
+        return {
+          rows: [{
+            conversation_id: "55555555-5555-4555-8555-555555555555",
+            conversation_type: "sibling",
+            created_at: "2026-07-01T10:00:00.000Z",
+            contact_name: "Noé",
+            contact_id: "SC-888-888-888",
+            contact_role: "child",
+          }],
+        };
+      }
+      if (statement.includes("from conversation_removals removal")) {
+        return { rows: [{ conversation_id: "99999999-9999-4999-8999-999999999999", removed_at: "2026-07-20T10:00:00.000Z" }] };
+      }
+      if (statement.includes("from account_blocks subject_block")) {
+        assert.match(statement, /where subject_block\.account_id=\$1/);
+        return {
+          rows: [{
+            contact_name: "Max",
+            contact_id: "SC-999-999-999",
+            contact_role: "child",
+            created_at: "2026-07-21T10:00:00.000Z",
+            blocked_by: "parent",
+          }],
+        };
+      }
       if (statement.includes("from families family")) return { rows: [{ id: familyId, name: "Famille test", parent_role: requesterId === parentId ? "primary" : null }] };
       if (statement.includes("from contact_relationships")) return { rows: [] };
       if (statement.includes("from account_contact_aliases")) {
@@ -106,6 +195,33 @@ test("l’export parent masque les contenus enfant–ami auxquels le parent ne p
   assert.equal(exported.authoredMessages[0].contentWithheld, true);
   assert.equal(exported.messageReactions[0].reactionCode, "heart");
   assert.equal(exported.privateContactNames[0].alias, "Papou");
+  assert.deepEqual(exported.devices, [{
+    deviceLabel: "Téléphone Android",
+    clientType: "native",
+    createdAt: "2026-07-01T10:00:00.000Z",
+    lastUsedAt: "2026-07-23T10:00:00.000Z",
+    expiresAt: "2026-08-22T10:00:00.000Z",
+    revokedAt: null,
+  }]);
+  assert.equal(exported.consents[0].purpose, "notifications");
+  assert.equal(exported.consents[0].guardianName, "Mickael");
+  assert.equal(exported.legalEvidence[0].eventType, "guardian_consent_granted");
+  assert.equal(exported.legalEvidence[0].actedBySubject, false);
+  assert.equal(exported.trustedAdultAccess, null);
+  assert.deepEqual(exported.conversations.map(({ type, typeLabel, contactId }) => ({ type, typeLabel, contactId })), [
+    { type: "sibling", typeLabel: "frères et sœurs", contactId: "SC-888-888-888" },
+  ]);
+  assert.equal(Object.hasOwn(exported.conversations[0], "content"), false);
+  assert.equal(exported.conversationRemovals[0].removedAt, "2026-07-20T10:00:00.000Z");
+  assert.deepEqual(exported.contactBlocks, [{
+    contactName: "Max",
+    contactId: "SC-999-999-999",
+    contactRole: "child",
+    blockedAt: "2026-07-21T10:00:00.000Z",
+    blockedBy: "parent",
+    blockedByLabel: "Bloqué par un parent de la famille",
+  }]);
+  assert.equal(JSON.stringify(exported).includes("token_hash"), false);
 });
 
 test("l’enfant retrouve le contenu de ses propres messages dans son export", async () => {
@@ -157,6 +273,17 @@ test("l’export d’un autre proche contient seulement le résultat et la date 
   assert.equal(exported.account.trustedAgeVerified, true);
   assert.equal(exported.account.trustedAgeVerifiedAt, verifiedAt);
   assert.equal(Object.hasOwn(exported.account, "birthDate"), false);
+  assert.deepEqual(exported.trustedAdultAccess, [{
+    familyName: "Famille test",
+    relationship: "family_friend",
+    relationshipLabel: "Autre proche",
+    joinedAt: "2026-07-27T15:30:00.000Z",
+    children: [{
+      name: "Lina",
+      permissions: { messages: true, audioCalls: true, videoCalls: false, games: true },
+      grantedAt: "2026-07-27T15:30:00.000Z",
+    }],
+  }]);
 });
 
 test("une demande déposée par l’enfant est accusée et tracée", async () => {

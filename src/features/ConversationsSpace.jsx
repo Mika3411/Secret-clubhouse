@@ -23,9 +23,12 @@ import { Plus } from "@phosphor-icons/react/Plus";
 import { Shield } from "@phosphor-icons/react/Shield";
 import { ShieldCheck } from "@phosphor-icons/react/ShieldCheck";
 import { ShareFat } from "@phosphor-icons/react/ShareFat";
+import { Trash } from "@phosphor-icons/react/Trash";
+import { Prohibit } from "@phosphor-icons/react/Prohibit";
 import { Smiley } from "@phosphor-icons/react/Smiley";
 import { SpeakerHigh } from "@phosphor-icons/react/SpeakerHigh";
 import { SpeakerSlash } from "@phosphor-icons/react/SpeakerSlash";
+import { Trophy } from "@phosphor-icons/react/Trophy";
 import { UserCircle } from "@phosphor-icons/react/UserCircle";
 import { UserPlus } from "@phosphor-icons/react/UserPlus";
 import { VideoCamera } from "@phosphor-icons/react/VideoCamera";
@@ -35,6 +38,7 @@ import { api } from "../api";
 import { createWebRtcSession, getChannelPolicy, openCameraStream, openMicrophoneStream, stopMediaStream } from "../webrtc";
 import { clearContactRequestFromUrl, formatServerMessageTime } from "../app-core";
 import { splitMessageLinks } from "../message-links";
+import { parseFriendRequestMessage } from "../friend-request-message";
 import {
   describeMessageContent,
   getMessageReactionOption,
@@ -155,8 +159,11 @@ function MessageActionSheet({
   onCopy,
   onForward,
   onReact,
+  onDelete,
 }) {
   const [showForwardTargets, setShowForwardTargets] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const canDelete = Boolean(onDelete) && message.direction === "sent" && message.messageKind === "user" && !message.deleted;
   const currentReaction = message.reactions?.find((reaction) => reaction.reactedByMe)?.code ?? null;
 
   useEffect(() => {
@@ -179,12 +186,22 @@ function MessageActionSheet({
         <header>
           <div>
             <span>Message</span>
-            <h2 id="message-action-title">{showForwardTargets ? "Transférer à…" : "Que voulez-vous faire ?"}</h2>
+            <h2 id="message-action-title">{confirmDelete ? "Supprimer ce message ?" : showForwardTargets ? "Transférer à…" : "Que voulez-vous faire ?"}</h2>
           </div>
           <button type="button" onClick={onClose} disabled={busy} aria-label="Fermer les actions"><X size={22} weight="bold" /></button>
         </header>
 
-        {showForwardTargets ? (
+        {confirmDelete ? (
+          <div className="message-delete-confirm">
+            <p>{parent
+              ? "Le message sera effacé pour tout le monde dans cette conversation. Cette action est définitive."
+              : "Ton message disparaîtra pour tout le monde dans cette conversation. Tu ne pourras pas le récupérer."}</p>
+            <div className="message-delete-confirm__actions">
+              <button type="button" onClick={() => setConfirmDelete(false)} disabled={busy}>Annuler</button>
+              <button type="button" className="is-danger" onClick={onDelete} disabled={busy}><Trash size={19} weight="bold" aria-hidden="true" /> Supprimer</button>
+            </div>
+          </div>
+        ) : showForwardTargets ? (
           <div className="message-forward-targets">
             {forwardTargets.length ? forwardTargets.map((target) => (
               <button type="button" key={target.id} disabled={busy} onClick={() => onForward(target)}>
@@ -221,6 +238,7 @@ function MessageActionSheet({
               <button type="button" disabled={busy} onClick={onReply}><ArrowBendUpLeft size={21} weight="bold" /><span>Répondre</span></button>
               <button type="button" disabled={busy || !message.text} onClick={onCopy}><Copy size={21} weight="bold" /><span>Copier</span></button>
               <button type="button" disabled={busy || !forwardTargets.length || message.messageKind !== "user"} onClick={() => setShowForwardTargets(true)}><ShareFat size={21} weight="fill" /><span>Transférer</span></button>
+              {canDelete && <button type="button" className="is-danger" disabled={busy} onClick={() => setConfirmDelete(true)}><Trash size={21} weight="bold" /><span>Supprimer</span></button>}
             </div>
           </>
         )}
@@ -235,10 +253,23 @@ function InteractiveConversationMessage({
   messages,
   parent = false,
   interactionsDisabled = false,
+  friendRequestContactId = "",
+  onReviewFriendRequest,
   onOpenActions,
   onReact,
 }) {
   const textMessage = message.type === "text";
+  if (message.type === "deleted") {
+    return (
+      <div className={`interactive-message interactive-message--${message.direction}${parent ? " interactive-message--parent" : ""}`}>
+        <div className="interactive-message__content">
+          <div className={parent ? `parent-message-bubble parent-message-bubble--${message.direction} is-deleted` : `bubble bubble--${message.direction} bubble--deleted`}>
+            <p><em>Message supprimé</em></p>
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={`interactive-message interactive-message--${message.direction}${parent ? " interactive-message--parent" : ""}`}>
       <div className="interactive-message__content">
@@ -254,6 +285,11 @@ function InteractiveConversationMessage({
                   <MessageReplyQuote message={message} messages={messages} parent />
                   <p><MessageText text={message.text} /></p>
                   <span className="parent-message-meta">{message.messageKind === "automatic" && <em>Automatique</em>}<time>{message.time}</time>{message.direction === "sent" && <MessageStatus status={message.status ?? "sent"} />}</span>
+                  {friendRequestContactId && onReviewFriendRequest && (
+                    <button type="button" className="parent-friend-request-action" onClick={() => onReviewFriendRequest(friendRequestContactId)}>
+                      <UserPlus size={17} weight="bold" aria-hidden="true" /> Vérifier et envoyer la demande
+                    </button>
+                  )}
                 </div>
                 )
               : (
@@ -269,12 +305,130 @@ function InteractiveConversationMessage({
         type="button"
         className="message-action-trigger"
         onClick={() => onOpenActions(message)}
-        aria-label="Répondre, copier, transférer ou réagir à ce message"
+        aria-label="Actions du message"
       >
         <DotsThree size={22} weight="bold" aria-hidden="true" />
       </button>
     </div>
   );
+}
+
+// Retirer une conversation de sa propre liste, après confirmation. L’autre
+// participant garde son historique ; la conversation revient avec un nouveau
+// message.
+function ConversationRemovalControl({ contactName, parent = false, onRemove }) {
+  const [isConfirming, setIsConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const remove = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await onRemove();
+    } catch (removeError) {
+      setError(removeError?.message || "La conversation n’a pas pu être retirée.");
+      setBusy(false);
+    }
+  };
+  if (!isConfirming) {
+    return (
+      <button type="button" className="conversation-removal-trigger" onClick={() => setIsConfirming(true)}>
+        <Trash size={16} weight="bold" aria-hidden="true" /> {parent ? "Retirer cette conversation de ma liste" : "Retirer de ma liste"}
+      </button>
+    );
+  }
+  return (
+    <div className="conversation-removal-confirm" role="group" aria-label="Confirmer le retrait de la conversation">
+      <p>{parent
+        ? `La conversation avec ${contactName} disparaîtra de vos appareils. ${contactName} garde son historique, et la conversation reviendra avec un nouveau message.`
+        : `La discussion avec ${contactName} disparaîtra de ta liste. Elle reviendra si quelqu’un t’écrit de nouveau.`}</p>
+      {error && <p role="alert">{error}</p>}
+      <div>
+        <button type="button" onClick={() => { setIsConfirming(false); setError(""); }} disabled={busy}>Annuler</button>
+        <button type="button" className="is-danger" onClick={() => void remove()} disabled={busy}>{busy ? "Retrait…" : "Retirer"}</button>
+      </div>
+    </div>
+  );
+}
+
+// Bloquer ou débloquer un contact approuvé, avec confirmation. La personne
+// bloquée n’est pas prévenue ; un parent de l’enfant reçoit une alerte.
+function ContactBlockControl({ contactName, blocked = false, byParent = false, parent = false, onToggle }) {
+  const [isConfirming, setIsConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const toggle = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await onToggle();
+      setIsConfirming(false);
+    } catch (toggleError) {
+      setError(toggleError?.message || "Cette action n’a pas pu être enregistrée.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (blocked) {
+    return (
+      <div className="contact-block-banner" role="status">
+        <p>{parent
+          ? `Vous avez bloqué ${contactName}. Vous ne pouvez plus vous écrire, vous appeler ni jouer ensemble.`
+          : byParent
+            ? `Ton parent a bloqué ${contactName}. Vous ne pouvez plus vous écrire, vous appeler ni jouer ensemble. Parles-en avec lui si tu veux comprendre pourquoi.`
+            : `Tu as bloqué ${contactName}. Vous ne pouvez plus vous écrire, vous appeler ni jouer ensemble.`}</p>
+        {error && <p role="alert">{error}</p>}
+        <button type="button" onClick={() => void toggle()} disabled={busy}>{busy ? "Déblocage…" : "Débloquer"}</button>
+      </div>
+    );
+  }
+  if (!isConfirming) {
+    return (
+      <button type="button" className="conversation-removal-trigger contact-block-trigger" onClick={() => setIsConfirming(true)}>
+        <Prohibit size={16} weight="bold" aria-hidden="true" /> {parent ? `Bloquer ${contactName}` : "Bloquer"}
+      </button>
+    );
+  }
+  return (
+    <div className="conversation-removal-confirm" role="group" aria-label="Confirmer le blocage">
+      <p>{parent
+        ? `${contactName} ne pourra plus vous écrire, vous appeler ni jouer avec vous. Il ou elle ne sera pas prévenu(e). Vous pourrez débloquer à tout moment.`
+        : `${contactName} ne pourra plus t’écrire, t’appeler ni jouer avec toi. Ton parent sera prévenu. Tu pourras débloquer quand tu veux.`}</p>
+      {error && <p role="alert">{error}</p>}
+      <div>
+        <button type="button" onClick={() => { setIsConfirming(false); setError(""); }} disabled={busy}>Annuler</button>
+        <button type="button" className="is-danger" onClick={() => void toggle()} disabled={busy}>{busy ? "Blocage…" : "Bloquer"}</button>
+      </div>
+    </div>
+  );
+}
+
+// Séparateur de jour réel (Aujourd’hui, Hier, 12 nov.) au lieu d’un
+// « Aujourd’hui » figé, y compris pour les messages plus anciens chargés.
+function messageDayKey(createdAt) {
+  const date = new Date(createdAt ?? "");
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("fr-FR");
+}
+
+function messageDayLabel(createdAt) {
+  const date = new Date(createdAt ?? "");
+  if (Number.isNaN(date.getTime())) return "Aujourd’hui";
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return "Aujourd’hui";
+  if (date.toDateString() === yesterday.toDateString()) return "Hier";
+  return date.toLocaleDateString("fr-FR", {
+    day: "numeric",
+    month: "short",
+    ...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }),
+  });
+}
+
+function renderDaySeparator(messages, index, className) {
+  const key = messageDayKey(messages[index]?.createdAt);
+  if (index > 0 && key === messageDayKey(messages[index - 1]?.createdAt)) return null;
+  return <div key={`day-${messages[index].id}`} className={className}>{messageDayLabel(messages[index]?.createdAt)}</div>;
 }
 
 export const conversationGameOptions = [
@@ -323,8 +477,40 @@ export const isGameWithContact = (game, contactId) => (
   game.playerOneContactId === contactId || game.playerTwoContactId === contactId
 );
 
+// A finished or stopped game no longer needs a card in the conversation; its result lives in the score.
+export const isConversationGameCardVisible = (game) => game.status !== "cancelled" && game.status !== "completed";
+
+export const findConversationGameScore = (scores, contactId) => {
+  const entry = (scores ?? []).find((item) => (item.contactId ?? item.contact_id) === contactId);
+  return {
+    wins: Number(entry?.wins) || 0,
+    losses: Number(entry?.losses) || 0,
+    draws: Number(entry?.draws) || 0,
+  };
+};
+
+export function ConversationGameScore({ score, contactName, parent = false }) {
+  if (!score) return null;
+  const selfLabel = parent ? "Vous" : "Toi";
+  const drawsLabel = score.draws ? ` · ${score.draws} égalité${score.draws > 1 ? "s" : ""}` : "";
+  const summary = `Score des parties : ${selfLabel} ${score.wins}, ${contactName} ${score.losses}${drawsLabel}`;
+  return (
+    <div className={`conversation-game-score ${parent ? "conversation-game-score--parent" : ""}`} role="status" aria-label={summary}>
+      <Trophy size={17} weight="fill" aria-hidden="true" />
+      <span className="conversation-game-score__label">Score</span>
+      <span className="conversation-game-score__board" aria-hidden="true">
+        <span><small>{selfLabel}</small><strong>{score.wins}</strong></span>
+        <em>–</em>
+        <span><strong>{score.losses}</strong><small>{contactName}</small></span>
+      </span>
+      {score.draws > 0 && <span className="conversation-game-score__draws" aria-hidden="true">{score.draws} égalité{score.draws > 1 ? "s" : ""}</span>}
+    </div>
+  );
+}
+
 export function useConversationGameInvites({ contactId, enabled, inviteGame }) {
   const [games, setGames] = useState([]);
+  const [score, setScore] = useState(null);
   const [actionError, setActionError] = useState("");
   const [busyAction, setBusyAction] = useState("");
   const actionLockRef = useRef(false);
@@ -332,6 +518,7 @@ export function useConversationGameInvites({ contactId, enabled, inviteGame }) {
   useEffect(() => {
     let isActive = true;
     setGames([]);
+    setScore(null);
     setActionError("");
     if (!enabled || !contactId) return () => { isActive = false; };
 
@@ -343,6 +530,7 @@ export function useConversationGameInvites({ contactId, enabled, inviteGame }) {
           .map(normalizeConversationGame)
           .filter((game) => isGameWithContact(game, contactId));
         setGames(nextGames);
+        if (Array.isArray(result.scores)) setScore(findConversationGameScore(result.scores, contactId));
       } catch {
         // Messaging remains usable if the game list cannot be refreshed.
       }
@@ -402,12 +590,13 @@ export function useConversationGameInvites({ contactId, enabled, inviteGame }) {
   };
 
   const visibleGames = useMemo(() => [...games]
-    .filter((game) => game.status !== "cancelled")
+    .filter(isConversationGameCardVisible)
     .sort((first, second) => new Date(first.updatedAt).getTime() - new Date(second.updatedAt).getTime())
     .slice(-3), [games]);
 
   return {
     games: visibleGames,
+    score,
     actionError,
     busyAction,
     clearActionError: () => setActionError(""),
@@ -890,6 +1079,7 @@ export function RealtimeCallScreen({
   const acceptedOfferRef = useRef(false);
   const acceptedAnswerRef = useRef(false);
   const closedExplicitlyRef = useRef(false);
+  const callScreenUnmountedRef = useRef(false);
   const nativeResumeStartedRef = useRef(false);
   const acceptedNativelyRef = useRef(acceptedNatively);
   const [call, setCall] = useState(initialCall);
@@ -1029,13 +1219,17 @@ export function RealtimeCallScreen({
     });
   }, [call?.id, call?.status, direction, phase, webNotificationEnabled]);
 
-  useEffect(() => () => {
+  useEffect(() => {
+    callScreenUnmountedRef.current = false;
+    return () => {
+    callScreenUnmountedRef.current = true;
     const currentCall = callRef.current;
     if (!closedExplicitlyRef.current && currentCall && ["ringing", "accepted"].includes(currentCall.status)) {
       void api.respondToCall(currentCall.id, "hangup").catch(() => undefined);
       void endNativeSystemCall(currentCall.id, "ended");
     }
     releaseMedia();
+    };
   }, []);
 
   const processSignals = async (signals) => {
@@ -1050,7 +1244,12 @@ export function RealtimeCallScreen({
         await session.acceptAnswer(signal.payload);
         acceptedAnswerRef.current = true;
       } else if (signal.signalType === "ice") {
-        await session.addRemoteCandidate(signal.payload);
+        try {
+          await session.addRemoteCandidate(signal.payload);
+        } catch {
+          // Un candidat réseau invalide est ignoré : le relire toutes les
+          // 750 ms bloquerait les signaux suivants pour toute la durée de l’appel.
+        }
       }
       lastSignalIdRef.current = String(signal.id);
     }
@@ -1110,8 +1309,20 @@ export function RealtimeCallScreen({
     setPhase("requesting-media");
     try {
       const localStream = await openLocalStream();
+      // L’écran a pu être fermé pendant la demande caméra/micro : on rend
+      // aussitôt le matériel au lieu de faire sonner le contact.
+      if (callScreenUnmountedRef.current) {
+        localStream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       localStreamRef.current = localStream;
       const result = await api.startCall(conversation.id, callType);
+      if (callScreenUnmountedRef.current) {
+        localStream.getTracks().forEach((track) => track.stop());
+        localStreamRef.current = null;
+        void api.respondToCall(result.call.id, "hangup").catch(() => undefined);
+        return;
+      }
       updateCall(result.call);
       const session = createPeer(localStream, result.iceServers, result.call.id);
       const offer = await session.createOffer();
@@ -1435,12 +1646,16 @@ export function ChatScreen({
   onSendMedia,
   onReactMessage,
   onForwardMessage,
+  onDeleteMessage,
+  onRemoveConversation,
+  onToggleBlock,
   onRenameContact,
   onInviteGame,
   onOpenGames,
   onStartCall,
 }) {
   const [draft, setDraft] = useState("");
+  const sendingMessageRef = useRef(false);
   const [sentMessages, setSentMessages] = useState([]);
   const [mediaError, setMediaError] = useState("");
   const [messageError, setMessageError] = useState("");
@@ -1466,14 +1681,16 @@ export function ChatScreen({
   const { typingName, notifyTyping, stopTyping } = useTypingIndicator(conversation.id, Boolean(conversation.serverBacked));
   const canInviteToGame = Boolean(
     conversation.contactId
+    && !conversation.blockedByMe
     && conversation.trustedAccess?.games !== false
     && (conversation.serverBacked || onInviteGame),
   );
-  const canCall = Boolean(conversation.serverBacked && onStartCall);
+  const canCall = Boolean(conversation.serverBacked && onStartCall && !conversation.blockedByMe);
   const canCallAudio = canCall && conversation.trustedAccess?.audioCalls !== false;
   const canCallVideo = canCall && conversation.trustedAccess?.videoCalls !== false;
   const {
     games: conversationGames,
+    score: gameScore,
     busyAction: gameBusyAction,
     sendInvitation: sendGameInvitation,
     respondToInvitation: respondToGameInvitation,
@@ -1517,6 +1734,20 @@ export function ChatScreen({
     }
   };
 
+  const deleteActiveMessage = async () => {
+    if (!activeMessageAction || !conversation.serverBacked || !onDeleteMessage || interactionBusy) return;
+    setInteractionBusy(true);
+    setInteractionFeedback("");
+    try {
+      await onDeleteMessage(conversation.id, activeMessageAction.id);
+      setActiveMessageAction(null);
+    } catch (error) {
+      setInteractionFeedback(error.message || "Le message n’a pas pu être supprimé.");
+    } finally {
+      setInteractionBusy(false);
+    }
+  };
+
   const copyActiveMessage = async () => {
     try {
       const copied = await copyTextToClipboard(activeMessageAction?.text);
@@ -1548,9 +1779,11 @@ export function ChatScreen({
   };
 
   const sendMessage = async () => {
-    if (!messagePolicy.allowed) return;
+    if (!messagePolicy.allowed || sendingMessageRef.current) return;
     const message = draft.trim();
     if (!message) return;
+    // Un double appui ou Entrée répétée sur un réseau lent n’envoie qu’un message.
+    sendingMessageRef.current = true;
     setMessageError("");
     try {
       const sent = await onSendMessage?.(conversation.id, message, {
@@ -1572,8 +1805,12 @@ export function ChatScreen({
       stopTyping();
     } catch (error) {
       setMessageError(error?.status === 403 || error?.status === 409 || error?.status === 423
-        ? `${messagePolicy.reason} ${messagePolicy.detail}`
+        ? messagePolicy.allowed
+          ? "Cette personne n’est pas disponible pour le moment. Réessaie un peu plus tard."
+          : `${messagePolicy.reason} ${messagePolicy.detail}`
         : "Ton message n’est pas parti. Vérifie ta connexion, puis réessaie.");
+    } finally {
+      sendingMessageRef.current = false;
     }
   };
 
@@ -1605,7 +1842,9 @@ export function ChatScreen({
       setMediaError("");
     } catch (error) {
       setMediaError(error?.status === 403 || error?.status === 409 || error?.status === 423
-        ? `${messagePolicy.reason} ${messagePolicy.detail}`
+        ? messagePolicy.allowed
+          ? "Cette personne n’est pas disponible pour le moment. Réessaie un peu plus tard."
+          : `${messagePolicy.reason} ${messagePolicy.detail}`
         : "Ta photo ou ta vidéo n’est pas partie. Vérifie ta connexion, puis réessaie.");
     }
   };
@@ -1637,7 +1876,7 @@ export function ChatScreen({
               <PencilSimple size={15} weight="bold" />
             </button>
           ) : <strong>{conversation.name}</strong>}
-          <span><ShieldCheck size={13} weight="fill" /> {conversation.contactRole === "relative" ? "Ton proche" : conversation.isFamily ? "Ton parent" : "Contact approuvé"}</span>
+          <span><ShieldCheck size={13} weight="fill" /> {conversation.contactRole === "relative" ? "Ton proche" : conversation.isFamily ? "Ton parent" : conversation.isSibling ? "Ta famille" : "Ton ami approuvé"}</span>
           <small className={`presence-label is-${availability.state}`}>{availability.label}</small>
         </div>
         <div className="conversation-actions">
@@ -1648,16 +1887,24 @@ export function ChatScreen({
       </header>
 
       <div ref={chatBodyRef} className="chat-body" aria-live="polite">
+        {canInviteToGame && <ConversationGameScore score={gameScore} contactName={conversation.name} />}
         <div className="message-history-controls">
+          {conversation.serverBacked && onRemoveConversation && (
+            <ConversationRemovalControl contactName={conversation.name} onRemove={() => onRemoveConversation(conversation.id)} />
+          )}
+          {conversation.serverBacked && conversation.canBlock && !conversation.blockedByMe && onToggleBlock && (
+            <ContactBlockControl contactName={conversation.name} onToggle={() => onToggleBlock(conversation, true)} />
+          )}
           {conversation.hasMoreMessages && <button type="button" onClick={() => onLoadOlderMessages?.(conversation.id)} disabled={conversation.messagesLoading}>{conversation.messagesLoading ? "Chargement…" : "Afficher les messages précédents"}</button>}
           {conversation.messagesLoading && !conversation.messagesLoaded && <span role="status">Chargement des messages…</span>}
           {conversation.messagesError && <span role="alert">{conversation.messagesError} <button type="button" onClick={() => onRetryMessages?.(conversation.id)}>Réessayer</button></span>}
         </div>
-        <div className="chat-day">Aujourd’hui</div>
+        {!(conversation.serverBacked && conversation.messages.length) && <div className="chat-day">Aujourd’hui</div>}
         {!messagePolicy.allowed && (
           <div className="chat-quiet-banner" role="status"><Clock size={18} weight="fill" /><span><strong>{messagePolicy.reason}</strong><small>{messagePolicy.detail}</small></span></div>
         )}
-        {conversation.serverBacked ? conversation.messages.map((message) => (
+        {conversation.serverBacked ? conversation.messages.flatMap((message, index, list) => [
+          renderDaySeparator(list, index, "chat-day"),
           <InteractiveConversationMessage
             key={message.id}
             message={message}
@@ -1668,8 +1915,8 @@ export function ChatScreen({
               setInteractionFeedback("");
             }}
             onReact={reactToMessage}
-          />
-        )) : <>
+          />,
+        ]) : <>
           {conversation.received.map((message) => <p className="bubble bubble--received" key={message}><MessageText text={message} /></p>)}
           {conversation.sent && <p className="bubble bubble--sent"><MessageText text={conversation.sent} /><MessageStatus status="sent" /></p>}
         </>}
@@ -1680,7 +1927,13 @@ export function ChatScreen({
         })}
         {conversationGames.map((game) => <ConversationGameInviteCard key={game.id} game={game} contactId={conversation.contactId} contactName={conversation.name} busyAction={gameBusyAction} onRespond={respondToGameInvitation} onOpenGames={onOpenGames} />)}
         <TypingIndicator name={typingName} />
-        <div className="safety-reminder"><LockKey size={16} weight="fill" /> {conversation.isFamily ? "Cette discussion familiale reste entre toi et ton parent." : "Cette discussion reste entre amis approuvés."}</div>
+        <div className="safety-reminder"><LockKey size={16} weight="fill" /> {conversation.contactRole === "relative"
+          ? "Cette discussion reste entre toi et ton proche."
+          : conversation.isFamily
+            ? "Cette discussion familiale reste entre toi et ton parent."
+            : conversation.isSibling
+              ? "Cette discussion reste entre toi et ton frère ou ta sœur."
+              : "Cette discussion reste entre amis approuvés."}</div>
       </div>
 
       <div className="chat-composer-area">
@@ -1693,6 +1946,12 @@ export function ChatScreen({
             <button type="button" onClick={() => setReplyingTo(null)} aria-label="Annuler la réponse"><X size={18} weight="bold" /></button>
           </div>
         )}
+        {conversation.trustedAccess?.messages === false && !conversation.blockedByMe ? (
+          <div className="contact-block-banner" role="status"><p>{`Ton parent n’a pas activé les messages avec ${conversation.name}. Vous pouvez quand même vous retrouver pour les activités qu’il a autorisées.`}</p></div>
+        ) : conversation.blockedByMe ? (
+          <ContactBlockControl blocked byParent={conversation.blockedByParent} contactName={conversation.name} onToggle={() => onToggleBlock?.(conversation, false)} />
+        ) : (
+        <>
         <form className={`composer ${messagePolicy.allowed ? "" : "is-quiet"}`} onSubmit={(event) => { event.preventDefault(); sendMessage(); }}>
           <input ref={mediaInputRef} className="sr-only" type="file" accept="image/*,video/*" multiple onChange={sendMedia} disabled={!messagePolicy.allowed || !settings.media} />
           <button type="button" className={`composer__control ${settings.media ? "" : "is-restricted"}`} aria-label={settings.media ? "Ajouter des photos ou vidéos" : "Photos et vidéos désactivées par un parent"} title={settings.media ? "Ajouter des photos ou vidéos" : "Désactivé par un parent"} onClick={() => mediaInputRef.current?.click()} disabled={!messagePolicy.allowed || !settings.media}><Plus size={22} weight="bold" /></button>
@@ -1704,6 +1963,8 @@ export function ChatScreen({
           <VoiceRecorder disabled={!messagePolicy.allowed} onSend={sendVoiceMessage} />
           <button type="submit" className="send-button" aria-label="Envoyer le message" disabled={!messagePolicy.allowed}><PaperPlaneTilt size={21} weight="fill" /></button>
         </form>
+        </>
+        )}
       </div>
       {isContactAliasOpen && (
         <ChildContactAliasDialog
@@ -1712,7 +1973,7 @@ export function ChatScreen({
           onSave={(alias) => onRenameContact(conversation.id, alias)}
         />
       )}
-      {isGameInviteOpen && <ConversationGameInviteDialog contactName={conversation.name} relation={conversation.isFamily ? "Membre de ta famille" : "Contact approuvé"} onClose={() => setIsGameInviteOpen(false)} onSend={sendGameInvitation} />}
+      {isGameInviteOpen && <ConversationGameInviteDialog contactName={conversation.name} relation={conversation.isFamily || conversation.isSibling ? "Membre de ta famille" : "Contact approuvé"} onClose={() => setIsGameInviteOpen(false)} onSend={sendGameInvitation} />}
       {activeMessageAction && (
         <MessageActionSheet
           message={activeMessageAction}
@@ -1727,13 +1988,14 @@ export function ChatScreen({
           onCopy={copyActiveMessage}
           onForward={forwardActiveMessage}
           onReact={(reactionCode) => reactToMessage(activeMessageAction, reactionCode)}
+          onDelete={conversation.serverBacked && onDeleteMessage ? deleteActiveMessage : undefined}
         />
       )}
     </section>
   );
 }
 
-export function ParentMessagesScreen({ trustedAdult = false, parentName, parentContactId = "", familyChildren, threads, selectedThreadId, onSelectThread, onLoadOlderMessages, onRetryMessages, onHome, onManagement, onHelp, onSend, onSendMedia, onReactMessage, onForwardMessage, onInviteGame, onOpenGames, onOpenFamilyConversation, onStartCall, onContactRequestCreated, conversationSyncError = "", onRetryConversationSync, initialContactId = "", initialRequesterContactId = "", onContactHandled }) {
+export function ParentMessagesScreen({ trustedAdult = false, parentName, parentContactId = "", familyChildren, threads, selectedThreadId, onSelectThread, onLoadOlderMessages, onRetryMessages, onHome, onManagement, onHelp, onSend, onSendMedia, onReactMessage, onForwardMessage, onDeleteMessage, onRemoveConversation, onToggleBlock, onInviteGame, onOpenGames, onOpenFamilyConversation, onStartCall, onContactRequestCreated, onReviewFriendRequest, conversationSyncError = "", onRetryConversationSync, initialContactId = "", initialRequesterContactId = "", onContactHandled }) {
   const availableRequesterIds = [parentContactId, ...familyChildren.map((child) => child.contactId)].filter(Boolean);
   const handoffRequester = initialContactId && initialRequesterContactId
     ? initialRequesterContactId === parentContactId
@@ -1749,6 +2011,7 @@ export function ParentMessagesScreen({ trustedAdult = false, parentName, parentC
     ? availableRequesterIds.includes(initialRequesterContactId) ? initialRequesterContactId : ""
     : parentContactId;
   const [draft, setDraft] = useState("");
+  const sendingParentMessageRef = useRef(false);
   const [mediaByThread, setMediaByThread] = useState({});
   const [mediaError, setMediaError] = useState("");
   const [isGameInviteOpen, setIsGameInviteOpen] = useState(false);
@@ -1784,12 +2047,14 @@ export function ParentMessagesScreen({ trustedAdult = false, parentName, parentC
   const selectedCallPolicy = callAvailabilityPolicy(selectedAvailability);
   const { typingName, notifyTyping, stopTyping } = useTypingIndicator(selectedThread?.id, Boolean(selectedThread?.serverBacked));
   const canInviteToGame = Boolean(selectedThread?.contactId
+    && !selectedThread.blockedByMe
     && (!trustedAdult || selectedThread.trustedAccess?.games === true)
     && (selectedThread.serverBacked || onInviteGame));
-  const canStartAudioCall = !trustedAdult || selectedThread?.trustedAccess?.audioCalls === true;
-  const canStartVideoCall = !trustedAdult || selectedThread?.trustedAccess?.videoCalls === true;
+  const canStartAudioCall = !selectedThread?.blockedByMe && (!trustedAdult || selectedThread?.trustedAccess?.audioCalls === true);
+  const canStartVideoCall = !selectedThread?.blockedByMe && (!trustedAdult || selectedThread?.trustedAccess?.videoCalls === true);
   const {
     games: conversationGames,
+    score: gameScore,
     busyAction: gameBusyAction,
     sendInvitation: sendGameInvitation,
     respondToInvitation: respondToGameInvitation,
@@ -1888,7 +2153,8 @@ export function ParentMessagesScreen({ trustedAdult = false, parentName, parentC
   const submitMessage = async (event) => {
     event.preventDefault();
     const message = draft.trim();
-    if (!message || !selectedThread) return;
+    if (!message || !selectedThread || sendingParentMessageRef.current) return;
+    sendingParentMessageRef.current = true;
     setMessageError("");
     try {
       await onSend(selectedThread.id, message, {
@@ -1899,6 +2165,8 @@ export function ParentMessagesScreen({ trustedAdult = false, parentName, parentC
       stopTyping();
     } catch (error) {
       setMessageError(error.message);
+    } finally {
+      sendingParentMessageRef.current = false;
     }
   };
 
@@ -1947,6 +2215,20 @@ export function ParentMessagesScreen({ trustedAdult = false, parentName, parentC
       await onReactMessage(selectedThread.id, message.id, reactionCode);
     } catch (error) {
       setInteractionFeedback(error.message || "La réaction n’a pas pu être ajoutée.");
+    } finally {
+      setInteractionBusy(false);
+    }
+  };
+
+  const deleteParentMessage = async () => {
+    if (!activeMessageAction || !selectedThread?.serverBacked || !onDeleteMessage || interactionBusy) return;
+    setInteractionBusy(true);
+    setInteractionFeedback("");
+    try {
+      await onDeleteMessage(selectedThread.id, activeMessageAction.id);
+      setActiveMessageAction(null);
+    } catch (error) {
+      setInteractionFeedback(error.message || "Le message n’a pas pu être supprimé.");
     } finally {
       setInteractionBusy(false);
     }
@@ -2020,26 +2302,36 @@ export function ParentMessagesScreen({ trustedAdult = false, parentName, parentC
             </header>
             <div className="parent-thread-safety"><ShieldCheck size={17} weight="fill" /><span>{trustedAdult ? `${selectedThread.trustedFamily?.name || `La famille de ${selectedThread.name}`} a approuvé cet accès.` : selectedThread.isFamily ? `Discussion familiale directe avec ${selectedThread.name}.` : selectedThread.isHouseholdParent ? "Discussion privée entre les parents de votre famille." : "Discussion entre adultes, séparée de la messagerie des enfants."}</span></div>
             <div ref={parentThreadMessagesRef} className="parent-thread-messages" aria-live="polite">
+              {canInviteToGame && <ConversationGameScore score={gameScore} contactName={selectedThread.name} parent />}
               <div className="message-history-controls message-history-controls--parent">
+                {selectedThread.serverBacked && onRemoveConversation && (
+                  <ConversationRemovalControl parent contactName={selectedThread.name} onRemove={() => onRemoveConversation(selectedThread.id)} />
+                )}
+                {selectedThread.serverBacked && selectedThread.canBlock && !selectedThread.blockedByMe && onToggleBlock && (
+                  <ContactBlockControl parent contactName={selectedThread.name} onToggle={() => onToggleBlock(selectedThread, true)} />
+                )}
                 {selectedThread.hasMoreMessages && <button type="button" onClick={() => onLoadOlderMessages?.(selectedThread.id)} disabled={selectedThread.messagesLoading}>{selectedThread.messagesLoading ? "Chargement…" : "Afficher les messages précédents"}</button>}
                 {selectedThread.messagesLoading && !selectedThread.messagesLoaded && <span role="status">Chargement des messages…</span>}
                 {selectedThread.messagesError && <span role="alert">{selectedThread.messagesError} <button type="button" onClick={() => onRetryMessages?.(selectedThread.id)}>Réessayer</button></span>}
               </div>
-              <span className="parent-thread-day">Aujourd’hui</span>
-              {selectedThread.messages.map((message) => (
+              {!selectedThread.messages.length && <span className="parent-thread-day">Aujourd’hui</span>}
+              {selectedThread.messages.flatMap((message, index, list) => [
+                renderDaySeparator(list, index, "parent-thread-day"),
                 <InteractiveConversationMessage
                   key={message.id}
                   message={message}
                   messages={selectedThread.messages}
                   parent
                   interactionsDisabled={interactionBusy}
+                  friendRequestContactId={onReviewFriendRequest && selectedThread.isFamily && selectedThread.contactRole === "child" && message.direction === "received" && message.type === "text" ? parseFriendRequestMessage(message.text) : ""}
+                  onReviewFriendRequest={(friendContactId) => onReviewFriendRequest?.(friendContactId, selectedThread.contactId)}
                   onOpenActions={(selectedMessage) => {
                     setActiveMessageAction(selectedMessage);
                     setInteractionFeedback("");
                   }}
                   onReact={reactToParentMessage}
-                />
-              ))}
+                />,
+              ])}
               {(mediaByThread[selectedThread.id] ?? []).map((media) => media.type === "audio"
                 ? <VoiceMessage key={media.id} url={media.url} duration={media.duration} status={media.status} parent />
                 : <ConversationMediaMessage key={media.id} message={media} parent />)}
@@ -2056,6 +2348,12 @@ export function ParentMessagesScreen({ trustedAdult = false, parentName, parentC
                   <button type="button" onClick={() => setReplyingTo(null)} aria-label="Annuler la réponse"><X size={18} weight="bold" /></button>
                 </div>
               )}
+              {trustedAdult && selectedThread.trustedAccess?.messages !== true && !selectedThread.blockedByMe ? (
+                <div className="contact-block-banner" role="status"><p>{`Les messages avec ${selectedThread.name} ne sont pas activés par sa famille. Les autres autorisations restent disponibles.`}</p></div>
+              ) : selectedThread.blockedByMe ? (
+                <ContactBlockControl parent blocked contactName={selectedThread.name} onToggle={() => onToggleBlock?.(selectedThread, false)} />
+              ) : (
+              <>
               <form className="parent-message-composer" onSubmit={submitMessage}>
                 <input ref={parentMediaInputRef} className="sr-only" type="file" accept="image/*,video/*" multiple onChange={sendParentMedia} />
                 <button type="button" className="parent-media-button" onClick={() => parentMediaInputRef.current?.click()} aria-label="Ajouter des photos ou vidéos"><Plus size={21} weight="bold" /></button>
@@ -2063,6 +2361,8 @@ export function ParentMessagesScreen({ trustedAdult = false, parentName, parentC
                 <VoiceRecorder onSend={sendParentVoice} parent />
                 <button type="submit" disabled={!draft.trim()} aria-label="Envoyer le message"><PaperPlaneTilt size={21} weight="fill" /></button>
               </form>
+              </>
+              )}
             </div>
             {isGameInviteOpen && <ConversationGameInviteDialog contactName={selectedThread.name} relation={selectedThread.isFamily ? "Votre enfant" : selectedThread.isHouseholdParent ? "Parent de votre famille" : "Contact adulte autorisé"} parent onClose={() => setIsGameInviteOpen(false)} onSend={sendGameInvitation} />}
             {activeMessageAction && (
@@ -2080,6 +2380,7 @@ export function ParentMessagesScreen({ trustedAdult = false, parentName, parentC
                 onCopy={copyParentMessage}
                 onForward={forwardParentMessage}
                 onReact={(reactionCode) => reactToParentMessage(activeMessageAction, reactionCode)}
+                onDelete={selectedThread.serverBacked && onDeleteMessage ? deleteParentMessage : undefined}
               />
             )}
           </> : (

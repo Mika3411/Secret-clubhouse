@@ -1,8 +1,8 @@
 # Analyse d’impact relative à la protection des données (AIPD)
 
 **Traitement :** Secret Clubhouse — service familial privé de communication et d’activités pour enfants de 6 à 13 ans
-**Version :** 1.26<br>
-**Date d’évaluation :** 27 juillet 2026
+**Version :** 1.27<br>
+**Date d’évaluation :** 3 décembre 2026
 **Responsable du traitement :** Mickael Thorez, éditeur individuel non professionnel
 **Contact RGPD :** `contact@secret-clubhouse.fr`
 **État :** réévaluation fondée sur les preuves disponibles, non validée par le responsable du traitement
@@ -13,7 +13,7 @@ Ce dossier applique la méthode CNIL : contexte, respect des principes fondament
 
 > **PRODUCTION BLOQUÉE**
 
-La condition demandée d’une clôture vérifiée de `A02` à `A08` n’est pas satisfaite. `A05` et `A06` disposent de preuves permettant de retenir leur clôture avec les réserves décrites ci-dessous. `A07`, auparavant fermée pour le seul périmètre web sans RTC ni notifications actives, est rouverte par l’activation contrôlée de TURN, Web Push, FCM et APNs puis par la distribution publique de l’APK Android du prototype. `A02`, `A03`, `A04`, `A07` et `A08` restent ouvertes. L’AIPD n’est donc pas formellement approuvée et les risques `R01`, `R06`, `R08` et `R10` restent élevés. `R02` est ramené à un niveau modéré par les contrôles de révocation parentale décrits ci-dessous ; cette baisse ne vaut pas validation de la production.
+La condition demandée d’une clôture vérifiée de `A02` à `A08` n’est pas satisfaite. `A05` et `A06` disposent de preuves permettant de retenir leur clôture avec les réserves décrites ci-dessous ; le réexamen d’`A06` est échu depuis le 23/10/2026 et doit être rejoué avec les blocages, fratries, retraits de conversation et suppressions de messages. `A07`, auparavant fermée pour le seul périmètre web sans RTC ni notifications actives, est rouverte par l’activation contrôlée de TURN, Web Push, FCM et APNs puis par la distribution publique de l’APK Android du prototype. `A02`, `A03`, `A04`, `A07` et `A08` restent ouvertes. L’AIPD n’est donc pas formellement approuvée et les risques `R01`, `R06`, `R08` et `R10` restent élevés. `R02` est ramené à un niveau modéré par les contrôles de révocation parentale décrits ci-dessous ; cette baisse ne vaut pas validation de la production.
 
 Avant l’ouverture à des enfants réels, le responsable doit :
 
@@ -47,7 +47,7 @@ L’échelle, les critères, les risques et les actions sont également consign�
 - maintien de la session web et persistance locale du jeton d’authentification dans les clients Android/iOS ;
 - création, gestion, pause et suppression des profils enfants ;
 - identifiants privés, QR et approbation des contacts ;
-- conversations parent-enfant, parent-parent et enfant-contact ;
+- conversations parent-enfant, parent-parent, entre frères et sœurs d’une même famille et enfant-contact ;
 - messages texte, vocaux, photos, images et vidéos ;
 - accusés de réception, présence et indicateurs de saisie ;
 - appels audio/vidéo et signalisation WebRTC ;
@@ -114,7 +114,7 @@ Le dossier contractuel et de transfert de chacun doit être vérifié et archiv�
 
 1. Un adulte reçoit l’information de confidentialité, crée un compte parent et une famille, puis crée un profil enfant. Le parent principal peut ensuite inviter un co-parent ou un proche autorisé. Un grand-parent, un oncle, une tante, un parrain ou une marraine ne fournit pas de date de naissance. Pour la seule catégorie générique « Autre proche » — par exemple une grande sœur ou une cousine — l’invité fournit sa date de naissance ; l’API l’évalue uniquement pendant la requête, refuse l’accès sous 14 ans et oriente la personne vers un profil enfant géré par un parent. La date complète n’est pas enregistrée : PostgreSQL conserve uniquement le résultat positif par l’horodatage de vérification. Une vérification déjà attachée au compte n’est pas répétée lors d’une invitation par une autre famille.
 2. L’API Render authentifie le parent par e-mail ou l’enfant par son nom d’utilisateur privé globalement unique. L’identifiant de contact n’est jamais accepté pour la connexion. Une session opaque est remise au client ; PostgreSQL n’en conserve que l’empreinte SHA-256 révocable, un identifiant d’installation opaque non affiché, un libellé général d’appareil, la date de création, la dernière activité et l’échéance. Sur le web, le secret reste dans un cookie `__Host-` HttpOnly. Sur mobile, il est conservé localement dans un élément Keychain iOS non synchronisable et non migrable vers un autre appareil, ou dans des préférences Android chiffrées par AES-GCM avec une clé non exportable de l’Android Keystore ; la sauvegarde de l’application Android est désactivée. Le jeton iOS `ThisDeviceOnly` peut toutefois être restauré sur le même appareil depuis sa propre sauvegarde. Le parent voit uniquement le libellé et les dates de ses sessions : jamais le hash, le jeton ou l’identifiant d’installation.
-3. Les profils possèdent un identifiant de contact opaque distinct du nom d’utilisateur. Il sert uniquement au QR et au routage d’une demande exacte, qui ne crée une relation externe qu’après approbation parentale.
+3. Les profils possèdent un identifiant de contact opaque distinct du nom d’utilisateur. Il sert uniquement au QR et au routage d’une demande exacte, qui ne crée une relation externe qu’après approbation parentale. Les frères et sœurs créés par un parent dans la même famille reçoivent automatiquement, dans la transaction de création du profil, une conversation privée à deux sans demande ; elle est supprimée avec le profil enfant.
 4. Pour un message, l’API contrôle la session, la participation, le statut du profil, l’horaire dans le fuseau parental IANA configuré et, pour un média visuel, l’autorisation de partage. Ce même fuseau est joint au planning renvoyé au client afin que l’interface n’utilise jamais implicitement l’heure locale du téléphone. Avant persistance, chaque fichier temporaire est identifié par ses octets ; le MIME déclaré doit correspondre au format détecté et un message vocal est refusé si sa durée mesurée dépasse deux minutes ou ne peut pas être établie.
 5. Le texte, le nom et le type du média, ses octets, ainsi que les offres, réponses et candidats ICE WebRTC sont chiffrés par l’application Render avec AES-256-GCM avant PostgreSQL. Render peut déchiffrer après autorisation : ce n’est pas un chiffrement de bout en bout.
 6. Un appel utilise Render/PostgreSQL pour l’état et la signalisation chiffrée ; le média utilise WebRTC directement ou un relais TURN. Caméra et microphone sont demandés à l’usage.
@@ -129,8 +129,8 @@ Le dossier contractuel et de transfert de chacun doit être vérifié et archiv�
 | Parents/co-parents | E-mail, nom affiché, hash du mot de passe, identifiant opaque, rôle familial, sessions, préférences et preuves légales. |
 | Proches autorisés | E-mail, nom affiché, hash du mot de passe, identifiant opaque, relation déclarée par chaque famille, enfants et fonctions autorisés ; résultat positif « âge vérifié » et date de vérification uniquement pour la catégorie « Autre proche ». La date de naissance utilisée pendant le contrôle n’est pas enregistrée. |
 | Enfants | Nom d’usage, âge, identifiant opaque, nom d’utilisateur privé, hash du mot de passe, avatar, famille, état du profil et préférences. |
-| Relations | Demandes et approbations de contact, participants aux conversations, invitations et état des jeux. |
-| Communications | Texte, médias, message vocal, type et nom de fichier, expéditeur, conversation, horodatages, reçu/vu, référence de réponse, indicateur de transfert, codes et compteurs de réaction, saisie temporaire. |
+| Relations | Demandes et approbations de contact, blocages de contacts externes (`account_blocks` : couple de comptes, auteur du blocage et date), conversations automatiques entre frères et sœurs (`family_sibling_conversations`), retraits de conversation propres à un compte (`conversation_removals` : conversation, compte et date), petits noms privés choisis par un enfant (`account_contact_aliases`), participants aux conversations, invitations et état des jeux. |
+| Communications | Texte, médias, message vocal, type et nom de fichier, expéditeur, conversation, horodatages, reçu/vu, référence de réponse, indicateur de transfert, codes et compteurs de réaction, saisie temporaire, texte de réponse automatique hors horaires choisi par le parent et messages automatiques correspondants, marque `deleted_at` d’un message supprimé par son auteur (identifiants techniques et dates seulement, sans texte, nom, type ni octets de média). |
 | Appels | Participants, type audio/vidéo, état, horaires, signaux WebRTC, jetons techniques d’action native. |
 | Sécurité et exploitation | Empreintes de session, identifiants d’installation opaques non affichés, libellés généraux d’appareil, dates de connexion et de dernière activité, compteurs de tentatives, IP pseudonymisée ou dérivée pour la limitation, identifiants de requête, événements de sécurité, erreurs techniques minimisées. |
 | Authentification locale des clients | Jeton opaque Bearer complet conservé uniquement sur l’appareil mobile : Keychain iOS `ThisDeviceOnly`, non synchronisable et non migrable vers un autre appareil mais restaurable sur le même appareil depuis sa sauvegarde ; ciphertext et IV dans les préférences privées Android, avec clé AES-GCM non exportable dans l’Android Keystore et sauvegarde applicative désactivée. L’e-mail parent peut séparément rester dans le stockage JavaScript pour préremplir le formulaire ; aucun mot de passe, profil complet, message ou média n’est mis en cache pour un usage hors ligne. |
@@ -148,13 +148,15 @@ La matrice complète et ses points de départ figurent dans `docs/data-retention
 
 - sessions et métadonnées minimales d’appareil : fenêtre glissante de 30 jours sans activité authentifiée, renouvelée au plus une fois par jour, sans coupure fixe après 12 heures ; le jeton natif lié à l’appareil survit à la fermeture jusqu’à l’expiration, la révocation ou la déconnexion. Android exclut ses données applicatives des sauvegardes ; l’élément Keychain iOS ne migre pas vers un autre appareil mais peut être restauré sur le même appareil depuis sa sauvegarde ;
 - présence et signaux WebRTC : 24 heures ;
-- messages texte : 365 jours ;
+- messages texte, y compris les réponses automatiques hors horaires : 365 jours ;
 - médias et métadonnées d’appel : 90 jours ;
+- message supprimé par son auteur : contenu effacé immédiatement, trace technique sans contenu jusqu’à l’échéance initiale du message ;
+- blocages de contacts : durée de vie des deux comptes concernés ; retraits de conversation et petits noms privés : durée de vie du compte qui les a créés ; conversations de fratrie : durées des messages, puis suppression avec le profil enfant ;
 - jetons push : 180 jours depuis leur dernier enregistrement ;
 - comptes/familles inactifs : 730 jours ;
 - résultat positif « âge vérifié » et date de vérification d’un « Autre proche » : durée de vie de son compte, puis suppression avec celui-ci au plus tard après 730 jours d’inactivité ; la date de naissance n’est jamais persistée ;
 - sauvegardes PostgreSQL : 3 à 7 jours selon le plan Render ;
-- demandes de droits et preuves légales : 5 ans lorsque cette preuve est nécessaire.
+- demandes de droits : 5 ans lorsque cette preuve est nécessaire ; preuves légales (`legal_events.retain_until`) : 5 ans.
 
 ## 6. Finalités et bases légales
 
@@ -179,7 +181,7 @@ La permission caméra, microphone ou notification du système d’exploitation e
 - Une version courte et illustrée destinée aux enfants est disponible à `/confidentialite-enfants`.
 - L’enfant peut exercer ses droits directement ou avec l’aide d’un parent.
 - L’interface permet l’export et le dépôt suivi de demandes d’accès, rectification, effacement, limitation et opposition.
-- Une limitation active bloque les traitements ordinaires tout en conservant l’accès aux droits et à la suppression.
+- Une limitation active bloque les traitements ordinaires tout en conservant l’accès aux droits et à la suppression ; elle bloque aussi les traitements entrants vers le compte limité (messages, médias, appels, jeux et demandes de contact), l’expéditeur recevant seulement une réponse neutre d’indisponibilité.
 - Les demandes ont une échéance à un mois et une chronologie.
 - La suppression active et la restauration sont encadrées par des consignes d’effacement temporaires.
 
@@ -265,12 +267,17 @@ Les transferts hors EEE ne peuvent pas être justifiés par la seule mention con
 
 - enfants créés uniquement par un parent authentifié ;
 - demande externe ciblée puis approbation parentale ;
+- blocage et déblocage d’un contact externe par l’enfant ou un parent, appliqué par l’API dans les deux sens (messages, médias, appels, jeux, présence, saisie), sans information de la personne bloquée et avec une alerte générique aux parents ;
 - pause, horaires, média et appels appliqués par l’API ;
 - fuseau parental IANA envoyé avec chaque planning et utilisé par React pour les états et horaires affichés, y compris lorsque le téléphone voyage ;
 - permissions caméra/microphone à l’usage ;
 - jetons d’action d’appel natifs envoyés uniquement à l’origine HTTPS API configurée, au port correspondant et sous `/api/native/calls/`, avec revalidation avant chaque requête iOS et Android ;
 - aucun enregistrement du média WebRTC ;
-- parents non participants exclus du contenu des conversations enfant-ami.
+- conversations automatiques entre frères et sœurs limitées à la famille créée par le parent et soumises aux mêmes pauses, horaires et autorisations de médias ;
+- suppression d’un message réservée à son auteur après confirmation : l’API efface immédiatement le texte, le nom, le type et les octets du média, synchronise une trace sans contenu et ne conserve que des identifiants techniques et des dates jusqu’à l’échéance initiale ; un parent ne peut ni supprimer ni inspecter un message d’une conversation enfant–ami à laquelle il ne participe pas ;
+- retrait d’une conversation propre à un compte, sans effet sur l’historique de l’autre participant ; la conversation réapparaît seulement avec un message ultérieur ;
+- réponse automatique neutre hors horaires choisie par le parent, pour les messages (au plus une par heure et par conversation) et les tentatives d’appel, sans révéler les horaires et sans jamais déclencher d’autre réponse automatique ;
+- parents non participants exclus du contenu des conversations enfant-ami et entre frères et sœurs.
 
 ### Conservation et droits
 
@@ -279,7 +286,9 @@ Les transferts hors EEE ne peuvent pas être justifiés par la seule mention con
 - sauvegardes à fenêtre courte ;
 - tombstones empêchant la réapparition après restauration ;
 - export minimisé et demandes d’exercice suivies ;
-- restriction du traitement appliquée par une liste explicite méthode-chemin limitée au contexte de compte, aux droits, à l’export, au contact vie privée, à la déconnexion et aux suppressions ; aucune exception générique `/api/privacy/*`, notamment pour le consentement de notification.
+- restriction du traitement appliquée par une liste explicite méthode-chemin limitée au contexte de compte, aux droits, à l’export, au contact vie privée, à la déconnexion et aux suppressions ; aucune exception générique `/api/privacy/*`, notamment pour le consentement de notification ;
+- limitation appliquée aussi aux traitements entrants : un message, média, appel ou jeu destiné à un compte limité est refusé avec une réponse neutre ;
+- blocages, retraits de conversation, petits noms privés et conversations de fratrie supprimés en cascade avec le compte ou le profil concerné.
 
 ## 10. Analyse des risques
 
@@ -308,7 +317,7 @@ Les scénarios détaillés — menaces, impacts, contrôles et liens d’action 
 | A03 | **Ouverte** | `docs/registre-sous-traitants-et-transferts.md` regroupe les preuves en cinq dossiers ; D2 à D5 documentent les activations contrôlées TURN, Web Push, FCM et APNs | D2 à D5 attendent leurs pièces privées, essais réels et décisions de transfert ; D1 Render reste dépourvu de dossier privé vérifié |
 | A04 | **Ouverte** | Procédure et audit A04 ; contrôle GitHub expurgé ; support technique de rotation VAPID ; checklist fournisseur non validée | GitHub ne compte qu’un administrateur nominatif et la continuité VAPID est implémentée, mais MFA, accès Render/Cloudflare/Google/Apple et essais réels de récupération, rotation et révocation ne sont pas prouvés |
 | A05 | **Fermée avec réserve** | Procédure, registre, exercice `SIM-A05-2026-07-23`, manifeste et cinq contrôles automatisés réussis lors du rejeu | L’exercice synthétique couvre le contrôle préparatoire ; le 23/07/2027 est un objectif interne de revue, pas une échéance légale fixe |
-| A06 | **Fermée avec réserve** | Rapport A06 et nouveau rejeu sur PostgreSQL 18.4 local neuf : purge 1/1, droits 1/1, cycle complet 5/5 et commande de purge réussis | La date du 23/10/2026 est un objectif interne fondé sur le risque, non une périodicité légale. A06 ne prouve pas Render |
+| A06 | **Fermée avec réserve — réexamen échu depuis le 23/10/2026 ; à rejouer avec blocages, fratries, retraits et suppressions de messages** | Rapport A06 et nouveau rejeu sur PostgreSQL 18.4 local neuf : purge 1/1, droits 1/1, cycle complet 5/5 et commande de purge réussis | La date du 23/10/2026 est un objectif interne fondé sur le risque, non une périodicité légale ; elle est dépassée et le périmètre a changé depuis (blocages, fratries, retraits de conversation, suppressions de messages). A06 ne prouve pas Render |
 | A07 | **Rouverte** | Rapports historiques ; tests du transport de session et des coffres natifs ; suite Node, audit npm, build web, compilation et APK Android | Le coffre Android compile et les contrôles statiques vérifient les choix iOS, mais aucun essai sur appareils réels ne couvre encore fermeture/réouverture, restauration, perte réseau, révocation distante ou appareil volé ; les essais RTC/push et la signature Android de distribution restent aussi nécessaires |
 | A08 | **Ouverte** | Checklist privée historique du 23 juillet ; vérification publique du 25 juillet ; healthcheck avec provenance SHA et vérificateur automatisé | Le service public et la CI concordent, mais une nouvelle revue privée Render doit encore prouver régions, variables, transport, sessions, sauvegardes, restauration, Cron, alertes et journaux |
 
@@ -342,7 +351,7 @@ La version 1.8 retire les modalités qui n’étaient pas imposées comme telles
 - vérificateur distinct, nombre fixe d’administrateurs, abonnement à un canal précis de changement fournisseur et configuration `Essential Contacts` : retirés comme formes internes non obligatoires ;
 - forme unique de preuve A08 par CI sur le même SHA et test obligatoire de réception d’alerte : une provenance de déploiement et une preuve de détection équivalentes sont admises.
 
-Ces retraits ne modifient aucun score : ils allègent la forme de la preuve, pas les lacunes substantielles actuellement observées.
+Ces retraits ne modifient aucun score : ils allègent la forme de la preuve, pas les lacunes substantielles actuellement observées. La version 1.27 rétablit toutefois, pour `A02`, `A04` et `A08`, les critères de clôture décrits au § 11 : réponses humaines datées pour A02, MFA et revue trimestrielle des accès sur les fournisseurs actifs pour A04, réception des alertes, conservation des journaux et CI verte pour le SHA Live pour A08. Elle porte enfin les clients mobiles à la version 1.16 (`versionCode` et build local 17), publiée sur TestFlight depuis `main` ; les règles d’APNs, FCM et de coffre natif restent inchangées.
 
 La version 1.10 conserve la fermeture de `A07` pour un périmètre web restreint après correction de quatre constats et réussite des contrôles locaux. Elle ajoute au périmètre Clubhouse le catalogue rotatif, le défi quotidien, les jours protégés de la série et les récompenses d’apparence persistées avec le profil enfant. Cette évolution n’ajoute aucun prestataire, suivi public ou finalité commerciale. Elle ne réduit pas encore les scores dépendant de `A04` et `A08`, car le déploiement réellement observé ne correspond pas à la version évaluée.
 
@@ -370,11 +379,15 @@ La version 1.22 ajoute dans l’espace parent la liste minimisée des sessions a
 
 La version 1.23 ajoute une notice parent accessible par l’onglet utilitaire « ? » et reconstruit l’APK Android public en version 1.14 (`versionCode 15`) avec le même client vérifié. La notice explique l’approbation des contacts, les protections, la révocation des appareils, les effets des changements de mot de passe et l’accès aux informations de confidentialité ; elle n’ajoute aucune collecte, finalité, durée, catégorie de destinataire ou transfert. Le code de version Android supérieur permet l’installation comme mise à jour du prototype. L’identité de signature de test reste inchangée : le constat A07 correspondant demeure élevé et ouvert, sans autorisation d’usage par des enfants réels.
 
-La version 1.24 formalise les proches autorisés. Les grands-parents, oncles, tantes, parrains et marraines conservent un parcours direct sans date de naissance. La catégorie générique « Autre proche » couvre notamment une sœur, un frère, une cousine ou un cousin plus âgé et exige une date de naissance validée côté serveur afin de bloquer tout compte de personne âgée de 13 ans ou moins, laquelle doit rester dans un profil enfant sous contrôle parental. La date et l’horodatage de vérification suivent la durée de vie du seul compte concerné, figurent dans son export de droits et ne sont pas exposés dans l’annuaire administrateur. Cette mesure réduit le risque qu’un enfant contourne le contrôle parental sans modifier les scores résiduels existants ni fermer les actions encore ouvertes.
+La version 1.24 formalise les proches autorisés. Les grands-parents, oncles, tantes, parrains et marraines conservent un parcours direct sans date de naissance. La catégorie générique « Autre proche » couvre notamment une sœur, un frère, une cousine ou un cousin plus âgé et exige une date de naissance validée côté serveur afin de bloquer tout compte de personne âgée de 13 ans ou moins, laquelle doit rester dans un profil enfant sous contrôle parental. La date et l’horodatage de vérification suivent la durée de vie du seul compte concerné, figurent dans son export de droits et ne sont pas exposés dans l’annuaire administrateur (formulation remplacée par la version 1.25 : seule la date de vérification est conservée). Cette mesure réduit le risque qu’un enfant contourne le contrôle parental sans modifier les scores résiduels existants ni fermer les actions encore ouvertes.
 
 La version 1.25 applique une minimisation supplémentaire à ce contrôle. La date de naissance est évaluée uniquement en mémoire dans la requête d’acceptation, puis immédiatement abandonnée ; la colonne PostgreSQL qui la contenait est supprimée par la migration, ce qui efface aussi les éventuelles valeurs antérieures. Le compte conserve seulement le résultat positif « âge vérifié », représenté par son horodatage de vérification et exposé comme tel dans l’export de droits. Cette réduction de données n’ajoute ni finalité, ni destinataire, ni transfert, ni durée et ne modifie pas les scores résiduels.
 
 La version 1.26 synchronise le même client web vérifié dans Android et iOS, porte les deux projets à la version mobile 1.15 (`versionCode` et build local 16), reconstruit l’APK public et déclenche sur `main` l’archive iOS signée par le workflow macOS/TestFlight. Cette reconstruction ne modifie ni les finalités, ni les données, ni les destinataires, ni les transferts, ni les durées. L’APK conserve l’identité de signature de prototype déjà documentée et l’IPA dépend toujours des éléments de signature Apple isolés dans l’environnement GitHub `testflight` ; A07 reste donc ouverte et aucune autorisation d’usage par des enfants réels n’en découle.
+
+La version 1.27 ajoute les conversations automatiques entre frères et sœurs d’une même famille. Le service Render crée, dans la transaction de création d’un profil enfant, une conversation privée à deux pour chaque paire d’enfants rattachés à la famille, et répare de façon idempotente les familles existantes au chargement des conversations. Aucune demande d’ami n’est nécessaire puisque chaque profil est créé par un parent authentifié de la même famille. Les contrôles de pause, d’horaires et de médias s’appliquent à chaque enfant membre ; les parents ne participent pas à ces conversations et n’en voient pas le contenu ; la suppression d’un profil enfant supprime ses conversations de fratrie. Les données traitées et les durées de conservation restent celles des conversations enfant existantes. La politique de confidentialité passe en version 11 pour en informer parents et enfants. La même version ajoute le blocage des contacts externes : PostgreSQL conserve seulement le couple de comptes, l’auteur du blocage et sa date, supprimés avec l’un des comptes ; les membres de la famille et les proches autorisés ne peuvent pas être bloqués par ce moyen. Le blocage est appliqué par l’API dans les deux sens, la personne bloquée n’en est pas informée et les parents reçoivent une alerte générique.
+
+La version 1.27 documente aussi quatre évolutions du cycle de vie des communications. (1) La suppression d’un message par son seul auteur, après confirmation, efface immédiatement le texte, le nom, le type et les octets du média ; PostgreSQL ne garde qu’une marque `deleted_at` avec les identifiants techniques et les dates jusqu’à l’échéance initiale du message. (2) Le retrait d’une conversation (`conversation_removals`) la masque pour le seul compte concerné, sans modifier l’historique de l’autre participant ; elle réapparaît avec un message ultérieur et la trace suit la durée de vie du compte. (3) La réponse automatique neutre hors horaires, déjà appliquée aux appels, couvre désormais les messages, au plus une fois par heure et par conversation, sans jamais déclencher d’autre réponse automatique. (4) La limitation du traitement bloque désormais aussi les traitements entrants destinés au compte limité, avec une réponse neutre à l’expéditeur. Les petits noms privés (`account_contact_aliases`) suivent la durée de vie du compte et les preuves légales (`legal_events`) sont conservées 5 ans. L’export de droits couvre les sessions et appareils, les consentements et événements légaux, les accès de proche autorisé et leurs permissions par famille, toutes les conversations avec leur type (fratrie, famille, parents, ami), les retraits de conversation et les blocages. Ces évolutions réduisent l’exposition des contenus sans ajouter de prestataire, de transfert ou de finalité ; elles modifient cependant le périmètre de purge et d’effacement : le réexamen d’`A06`, échu depuis le 23/10/2026, doit être rejoué avec ces nouvelles tables avant toute production. Enfin, cette version réaligne les critères de clôture d’`A02`, `A04` et `A08` sur la direction du projet (§ 11). Le niveau de risque résiduel est inchangé.
 
 ### 10.4 Consultation préalable de la CNIL
 
@@ -393,13 +406,13 @@ L’[article 36 du RGPD](https://www.cnil.fr/fr/reglement-europeen-protection-do
 | ID | Mesure à fermer | Responsable | Échéance | Preuve d’acceptation | Statut vérifié |
 |---|---|---|---|---|---|
 | A01 | Validation formelle de l’AIPD | Responsable du traitement | Avant utilisateurs réels | Décision datée/signée, avis DPO si désigné, budget et risques acceptés | **Ouverte** |
-| A02 | Décider et, si approprié, consulter parents et enfants | Responsable du traitement | Avant validation | Consultation adaptée avec compte rendu anonymisé et décisions motivées, ou décision signée et circonstanciée démontrant pourquoi elle n’est pas appropriée et quelles sources alternatives ont été examinées | **Ouverte** |
+| A02 | Décider et, si approprié, consulter parents et enfants | Responsable du traitement | Avant validation | Consultation adaptée avec compte rendu anonymisé relu par un humain, appuyé sur des réponses humaines datées, et décisions motivées, ou décision signée et circonstanciée démontrant pourquoi elle n’est pas appropriée et quelles sources alternatives ont été examinées. Des refus, des formulaires d’impossibilité, des réponses générées ou des questionnaires vierges ne la ferment jamais à eux seuls | **Ouverte** |
 | A03 | Dossier sous-traitants et transferts | Responsable du traitement | Avant production | Cinq dossiers `D1` à `D5` fermés avec contrat, configuration réelle, chaîne de traitement, transfert, décision et prochaine revue ; sinon flux techniquement désactivé et limitation prouvée | **Ouverte** |
-| A04 | Administration et cycle de vie des clés | Sécurité/exploitation | Avant production | Pour les services actifs : accès nominatifs, authentification adaptée au risque, moindre privilège, séparation des secrets et essai représentatif de rotation/remplacement, récupération et révocation ; services inactifs `N/A` avec preuve | **Ouverte** |
+| A04 | Administration et cycle de vie des clés | Sécurité/exploitation | Avant production | Exercice réel daté prouvant, pour Render, GitHub, Cloudflare, Firebase et Apple lorsqu’ils sont actifs : administrateurs nommés avec MFA, moindre privilège, séparation des secrets, revue trimestrielle des accès, rotation des clés, récupération avec les clés antérieures et révocation d’un administrateur ; services inactifs `N/A` avec preuve. Tests unitaires, gabarits, simulations et déclarations non vérifiées ne la ferment jamais | **Ouverte** |
 | A05 | Réponse aux incidents et violations | Responsable du traitement | Avant production, après incident/changement matériel, puis selon le risque | Procédure, registre et exercice incluant qualification, confinement, familles, enfants et CNIL sous 72 h | **Fermée avec réserve le 23/07/2026 ; objectif interne de revue 23/07/2027** |
-| A06 | Purge, droits, effacement et restauration | Exploitation | Avant production, après changement matériel, puis selon le risque | Toutes les durées, purge, droits, suppressions, tombstones et restauration réussis sur PostgreSQL local isolé via `TEST_DATABASE_URL` | **Fermée avec réserve le 23/07/2026 ; objectif interne de revue 23/10/2026** |
+| A06 | Purge, droits, effacement et restauration | Exploitation | Avant production, après changement matériel, puis selon le risque | Toutes les durées, purge, droits, suppressions, tombstones et restauration réussis sur PostgreSQL local isolé via `TEST_DATABASE_URL` | **Fermée avec réserve — réexamen échu depuis le 23/10/2026 ; à rejouer avec blocages, fratries, retraits et suppressions de messages** |
 | A07 | Évaluation de sécurité proportionnée | Évaluateur compétent | Avant production puis changement majeur | Évaluation du périmètre réellement actif, incluant les coffres de session Android/iOS sur appareils réels — fermeture, réseau, restauration, migration, révocation, effacement et terminal volé — ainsi que WebRTC/TURN, Web Push, FCM, APNs et binaires publics signés, sans constat critique ou élevé non corrigé | **Rouverte le 24/07/2026** |
-| A08 | Preuve de configuration de production | Exploitation | Chaque déploiement | Preuves datées de l’état Render réel, notamment fenêtre glissante de 30 jours et révocation des sessions, et lien non ambigu entre la version servie, les tests et le build par SHA ou provenance équivalente | **Ouverte** |
+| A08 | Preuve de configuration de production | Exploitation | Chaque déploiement | Revue datée et expurgée du tableau de bord Render réel : régions du service, de PostgreSQL et du Cron quotidien, transport privé de la base, noms des variables requises, fenêtre glissante de 30 jours et révocation des sessions, clés de chiffrement actives et retenues, restauration d’une sauvegarde, réception effective des alertes et durée de conservation des journaux, avec CI verte pour le SHA exact affiché comme Live. `render.yaml`, tests locaux ou CI d’un autre commit ne la ferment jamais | **Ouverte** |
 
 Une action n’est « fermée » qu’avec une pièce datée, un auteur et un résultat vérifiable. La seule présence d’une option dans `render.yaml` ne prouve pas sa valeur effective.
 
@@ -425,6 +438,8 @@ La validation A06 du 23 juillet 2026 a utilisé exclusivement `TEST_DATABASE_URL
 
 Le rapport daté `docs/a06-validation-postgresql-2026-07-23.md` consigne l’environnement, les commandes, les résultats et les anomalies de harnais corrigées. Cette preuve clôt A06. Le 23 octobre 2026 est un objectif interne de réexamen fondé sur le risque, pas une périodicité légale. Elle ne prouve ni le déclenchement du Cron Render réel ni une restauration depuis une sauvegarde gérée par Render ; ces preuves restent exigées par A08.
 
+**Réserve au 3 décembre 2026 :** A06 est fermée avec réserve — réexamen échu depuis le 23/10/2026 ; à rejouer avec blocages, fratries, retraits et suppressions de messages. Le rejeu doit couvrir la suppression en cascade de `account_blocks`, `family_sibling_conversations`, `conversation_removals` et `account_contact_aliases`, l’effacement immédiat du contenu d’un message supprimé et la purge de sa trace `deleted_at` à l’échéance initiale, ainsi que la réapplication des tombstones après restauration.
+
 ## 12. Projet de décision finale à signer
 
 > **PROJET NON SIGNÉ — cette trame ne constitue ni une signature, ni une validation, ni une autorisation de production.**
@@ -443,7 +458,7 @@ Le rapport daté `docs/a06-validation-postgresql-2026-07-23.md` consigne l’env
 
 ### Déclaration réservée à Mickael Thorez
 
-> Je soussigné **Mickael Thorez**, responsable du traitement, confirme avoir examiné le périmètre, les preuves, les scores résiduels, les réserves et la conclusion relative à la consultation préalable. Dans l’état documenté par la version 1.26, je maintiens l’interdiction de mise en production de Secret Clubhouse auprès d’enfants réels.
+> Je soussigné **Mickael Thorez**, responsable du traitement, confirme avoir examiné le périmètre, les preuves, les scores résiduels, les réserves et la conclusion relative à la consultation préalable. Dans l’état documenté par la version 1.27, je maintiens l’interdiction de mise en production de Secret Clubhouse auprès d’enfants réels.
 
 | Champ à compléter personnellement | Valeur |
 |---|---|

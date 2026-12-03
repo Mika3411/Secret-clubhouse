@@ -170,7 +170,7 @@ export const clubhouseActivities = [
     multiplayer: true,
     variant: "multiplayer",
     title: "Jeux multijoueurs",
-    description: "Invite un contact approuvé à Puissance 4, au Morpion ou à la Bataille navale.",
+    description: "Invite un ami approuvé ou ta famille à Puissance 4, au Morpion ou à la Bataille navale.",
     duration: 8,
     Icon: UsersThree,
     tone: "blue",
@@ -246,6 +246,70 @@ export const clubhouseCatalogStatusCopy = {
   complete: "Catalogue terminé !",
 };
 
+const QUESTIONS_PER_ROUND = 3;
+const questionDeckStorageKey = (childId, gameId) => `sc-clubhouse-deck:v1:${childId}:${gameId}`;
+
+function shuffled(items) {
+  const result = [...items];
+  for (let index = result.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [result[index], result[swapIndex]] = [result[swapIndex], result[index]];
+  }
+  return result;
+}
+
+function readQuestionDeck(childId, gameId) {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(questionDeckStorageKey(childId, gameId)) ?? "null");
+    return {
+      remaining: Array.isArray(parsed?.remaining) ? parsed.remaining.filter((prompt) => typeof prompt === "string") : [],
+      last: typeof parsed?.last === "string" ? parsed.last : "",
+    };
+  } catch {
+    return { remaining: [], last: "" };
+  }
+}
+
+function writeQuestionDeck(childId, gameId, deck) {
+  try {
+    window.localStorage.setItem(questionDeckStorageKey(childId, gameId), JSON.stringify(deck));
+  } catch {
+    // Storage may be unavailable (private mode, quota); the deck then only lasts for this round.
+  }
+}
+
+// Serves the next round from a per-child, per-game shuffled deck. Unseen questions are always
+// served before any question repeats; when the deck runs low, a reshuffled copy of the rest of
+// the bank is appended so a round never repeats a question and never starts with the last one shown.
+function drawQuestionRound(childId, activity) {
+  const bankByPrompt = new Map(activity.questions.map((question) => [question.prompt, question]));
+  const stored = readQuestionDeck(childId, activity.id);
+  const remaining = [...new Set(stored.remaining)].filter((prompt) => bankByPrompt.has(prompt));
+  let deck = remaining;
+  if (remaining.length < QUESTIONS_PER_ROUND) {
+    const leftovers = new Set(remaining);
+    const refill = shuffled([...bankByPrompt.keys()].filter((prompt) => !leftovers.has(prompt)));
+    const needed = QUESTIONS_PER_ROUND - remaining.length;
+    const lastIndex = refill.indexOf(stored.last);
+    if (lastIndex !== -1 && refill.length > 1) {
+      // Keep the question just shown out of this round when the bank allows it, otherwise
+      // at least away from the very first position.
+      const minIndex = refill.length > needed ? needed : Math.max(1, refill.length - 1);
+      if (lastIndex < minIndex) {
+        const targetIndex = minIndex + Math.floor(Math.random() * (refill.length - minIndex));
+        [refill[lastIndex], refill[targetIndex]] = [refill[targetIndex], refill[lastIndex]];
+      }
+    }
+    deck = [...remaining, ...refill];
+  }
+  const round = deck.slice(0, QUESTIONS_PER_ROUND);
+  writeQuestionDeck(childId, activity.id, {
+    remaining: deck.slice(QUESTIONS_PER_ROUND),
+    last: round.at(-1) ?? "",
+  });
+  return round.map((prompt) => bankByPrompt.get(prompt));
+}
+
 export function ClubhouseScreen({ child, initialGame = null, onExitGame = null }) {
   const [filter, setFilter] = useState("all");
   const [selectedActivity, setSelectedActivity] = useState(null);
@@ -265,7 +329,6 @@ export function ClubhouseScreen({ child, initialGame = null, onExitGame = null }
   const [activeGameConversationId, setActiveGameConversationId] = useState(
     () => initialGame?.conversationId ?? "",
   );
-  const questionDecksRef = useRef({});
   const completionPendingRef = useRef(false);
   const openedGameIdRef = useRef("");
   const currentQuestion = sessionQuestions[questionIndex] ?? null;
@@ -367,16 +430,7 @@ export function ClubhouseScreen({ child, initialGame = null, onExitGame = null }
 
   const openActivity = (activity) => {
     if (activity.type === "game" && activity.questions) {
-      let deck = questionDecksRef.current[activity.id] ?? [];
-      if (deck.length < 3) {
-        const previousLastPrompt = deck.at(-1)?.prompt;
-        deck = [...activity.questions]
-          .sort(() => Math.random() - 0.5)
-          .sort((first) => first.prompt === previousLastPrompt ? 1 : 0);
-      }
-      const nextQuestions = deck.slice(0, 3);
-      questionDecksRef.current[activity.id] = deck.slice(3);
-      setSessionQuestions(nextQuestions);
+      setSessionQuestions(drawQuestionRound(child.id, activity));
     } else {
       setSessionQuestions([]);
     }
@@ -791,6 +845,7 @@ export function ParentGamesScreen({
       <div className="parent-games-screen__content">
         <div className="parent-games-intro"><ShieldCheck size={20} weight="fill" /><span><strong>Un espace de jeu privé</strong><small>Puissance 4, Morpion et Bataille navale avec vos enfants, vos co-parents et vos contacts approuvés.</small></span></div>
         <ConnectFourGame
+          adult
           child={parent}
           initialGame={initialGame}
           onExitToConversation={onExitToConversation}

@@ -142,7 +142,13 @@ export async function listAuthorizedContactAvailability(executor, {
        })}
      from accounts account
      join authorized_accounts authorized on authorized.account_id=account.id
-     where account.contact_id=any($1::text[])`,
+     where account.contact_id=any($1::text[])
+       -- Un blocage, dans un sens ou dans l’autre, masque la présence.
+       and not exists(
+         select 1 from account_blocks block
+         where (block.account_id=$2 and block.blocked_account_id=account.id)
+           or (block.account_id=account.id and block.blocked_account_id=$2)
+       )`,
     [contactIds, requesterAccountId, webPushEnabled, nativePushEnabled],
   );
   return Object.fromEntries(result.rows.map((row) => [

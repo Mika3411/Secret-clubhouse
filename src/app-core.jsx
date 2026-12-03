@@ -64,6 +64,19 @@ export const mapServerMessage = (message, accountId, directionOverride = null) =
     isForwarded: Boolean(message.isForwarded ?? message.is_forwarded),
     reactions,
   };
+  if (message.deletedAt ?? message.deleted_at) {
+    // Trace synchronisée d’un message supprimé par son auteur : aucun contenu.
+    return {
+      ...baseMessage,
+      type: "deleted",
+      deleted: true,
+      text: "",
+      name: "",
+      mediaType: "",
+      url: null,
+      reactions: [],
+    };
+  }
   if (mediaType.startsWith("audio/")) {
     const durationMatch = mediaName.match(/-(\d{1,3})s(?:\.|$)/i);
     return {
@@ -121,7 +134,7 @@ export const mapServerConversation = (conversation, account) => {
   const latest = summaryLatest
     ? mapServerMessage(summaryLatest, account.id)
     : messages[messages.length - 1];
-  const latestPreview = latest?.type === "video" ? "Vidéo" : latest?.type === "image" ? "Photo" : latest?.type === "audio" ? "Message vocal" : latest?.text;
+  const latestPreview = latest?.type === "deleted" ? "Message supprimé" : latest?.type === "video" ? "Vidéo" : latest?.type === "image" ? "Photo" : latest?.type === "audio" ? "Message vocal" : latest?.text;
   const contactName = conversation.name ?? "?";
   const initials = String(contactName).split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
   const isFamily = conversation.kind === "child" && (
@@ -129,6 +142,9 @@ export const mapServerConversation = (conversation, account) => {
     || (account.role === "child" && ["parent", "relative"].includes(conversation.contact_role))
   );
   const isHouseholdParent = conversation.kind === "parent" && conversation.contact_role === "parent" && Boolean(conversation.is_family_member);
+  const isSibling = account.role === "child"
+    && conversation.contact_role === "child"
+    && Boolean(conversation.is_sibling ?? conversation.isSibling);
   return {
     id: conversation.id,
     name: contactName,
@@ -141,6 +157,11 @@ export const mapServerConversation = (conversation, account) => {
     trustedAccess: conversation.trusted_access ?? conversation.trustedAccess ?? null,
     isFamily,
     isHouseholdParent,
+    isSibling,
+    blockedByMe: Boolean(conversation.blocked_by_me ?? conversation.blockedByMe),
+    blockedByParent: Boolean(conversation.blocked_by_parent ?? conversation.blockedByParent),
+    canBlock: (account.role === "child" && conversation.contact_role === "child" && !isSibling && !isFamily)
+      || (account.role === "parent" && conversation.kind === "parent" && conversation.contact_role === "parent" && !isHouseholdParent),
     serverBacked: true,
     relation: isFamily
       ? account.role === "relative"
@@ -150,9 +171,17 @@ export const mapServerConversation = (conversation, account) => {
           : conversation.contact_role === "relative"
             ? "Proche autorisé"
             : "Mon parent"
-      : isHouseholdParent ? "Parent de ma famille" : "Parent d’un contact",
+      : isHouseholdParent
+        ? "Parent de ma famille"
+        : isSibling
+          ? "Ma famille"
+          : account.role === "child" && conversation.contact_role === "child"
+            ? "Ami approuvé"
+            : "Parent d’un contact",
     initials,
-    preview: latestPreview ?? (isFamily || isHouseholdParent ? "Commencez votre conversation familiale." : "Nouvelle conversation"),
+    preview: latestPreview ?? (isFamily || isHouseholdParent || isSibling
+      ? account.role === "child" ? "Commence ta conversation familiale." : "Commencez votre conversation familiale."
+      : "Nouvelle conversation"),
     time: latest?.time ?? "Maintenant",
     unread: Number(conversation.unread_count ?? conversation.unreadCount ?? 0),
     messages,

@@ -1,6 +1,6 @@
 # Politique de conservation et de purge
 
-Version applicable : 27 juillet 2026.
+Version applicable : 3 décembre 2026.
 
 Cette politique applique le principe de limitation de la conservation. PostgreSQL porte les échéances utiles dans les colonnes `expires_at`, `retention_until` ou `inactive_after`. Le Cron Job Render `secret-clubhouse-retention` exécute `npm run retention:purge` chaque jour à 03:17 UTC. La purge est transactionnelle, protégée par un verrou PostgreSQL et consignée dans `retention_runs`.
 
@@ -14,6 +14,12 @@ Cette politique applique le principe de limitation de la conservation. PostgreSQ
 | Session d’authentification et métadonnées minimales d’appareil | Fenêtre glissante de 30 jours sans activité authentifiée ; renouvellement au plus une fois par jour | Création, dernière activité, expiration ou révocation | Aucune coupure fixe après 12 heures ; une panne réseau ne révoque pas la session ; le jeton mobile chiffré lié à l’appareil survit à la fermeture de l’application jusqu’à expiration, révocation ou déconnexion ; PostgreSQL conserve le hash SHA-256, un identifiant d’installation opaque non affiché, un libellé général d’appareil et les dates nécessaires à la liste parentale, puis supprime la ligne expirée ou rend la ligne révoquée éligible à la purge après 24 heures |
 | Message texte ou automatique sans binaire en base | 365 jours | Création | Suppression du message et de ses accusés de réception |
 | Photo, image, vidéo, message vocal ou autre média binaire | 90 jours | Création | Suppression du message, du binaire PostgreSQL et de ses accusés de réception |
+| Réponse automatique hors horaires (messages et appels) | 365 jours, comme un message texte | Création | Texte choisi par le parent conservé dans les réglages du profil ; message automatique envoyé au plus une fois par heure et par conversation, puis purgé comme un message texte |
+| Trace d’un message supprimé par son auteur (`deleted_at`) | Échéance initiale du message (365 ou 90 jours) | Création du message | Texte, nom, type et octets du média effacés immédiatement lors de la suppression ; seuls les identifiants techniques et les dates restent, sans contenu, puis la ligne est purgée à l’échéance initiale |
+| Retrait d’une conversation propre à un compte (`conversation_removals`) | Durée de vie du compte | Retrait | Masque la conversation pour ce seul compte jusqu’à un message ultérieur ; suppression en cascade avec le compte ou la conversation |
+| Conversation automatique entre frères et sœurs (`family_sibling_conversations`) | Durée de vie des deux profils ; messages selon les durées ci-dessus | Création du second profil enfant | Suppression en cascade de la conversation et de ses messages avec l’un des profils enfants |
+| Blocage d’un contact (`account_blocks` : couple de comptes, auteur, date) | Durée de vie des deux comptes concernés | Blocage | Suppression lors du déblocage ou en cascade avec l’un des deux comptes |
+| Petit nom privé choisi par un enfant (`account_contact_aliases`) | Durée de vie du compte | Création ou modification | Suppression lors de la restauration du prénom d’origine ou en cascade avec l’un des deux comptes |
 | Signal WebRTC (offre, réponse, ICE) | 24 heures | Création | Suppression |
 | Jeton haché d’action d’appel natif | 26 heures maximum | Création | Contrôle valable 2 heures, puis suppression de la ligne dans les 24 heures |
 | Métadonnée d’appel terminé | 90 jours | Dernière mise à jour | Suppression ; un appel accepté sans fin depuis 24 heures est d’abord clôturé |
@@ -28,6 +34,7 @@ Cette politique applique le principe de limitation de la conservation. PostgreSQ
 | Compteur de limitation de connexion | 48 heures | Dernière mise à jour | Suppression ; le compteur d’identité est aussi effacé après une connexion réussie |
 | Journal de sécurité applicatif | 365 jours | Événement | Suppression ; les e-mails et adresses IP ne sont pas enregistrés en clair |
 | Demande d’exercice des droits | 5 ans | Réception de la demande | Suppression du registre, de la réponse et de sa chronologie |
+| Preuve légale — conditions, déclaration d’autorité parentale, information et consentements (`legal_events`) | 5 ans | Événement (`retain_until`) | Suppression par la purge quotidienne à l’échéance, ou plus tôt lors de l’effacement du compte concerné ; ni mot de passe, ni adresse IP, ni contenu de message |
 | Consigne d’effacement pour restauration | 30 jours | Effacement actif | Réapplication sur toute base restaurée ; expiration après la fenêtre maximale de sauvegarde |
 | Journal des purges | 365 jours | Exécution | Suppression |
 | Sauvegarde PostgreSQL | PITR 3 jours (espace Hobby) ou 7 jours (Pro+), export logique 7 jours | Création du point ou de l’export | Render applique automatiquement sa fenêtre ; aucun export applicatif de longue durée n’est créé |

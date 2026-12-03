@@ -131,6 +131,22 @@ test("la rotation conserve huit défis et les activités fixes", () => {
   );
 });
 
+test("la rotation change le lundi, comme annoncé, et jamais le jeudi", () => {
+  const rotating = Array.from({ length: 12 }, (_, index) => ({
+    id: `challenge-${index + 1}`,
+    reward: 20,
+    kind: "challenge",
+    rotation_rank: index + 1,
+    fixed_catalog: false,
+  }));
+  const ids = (today) => selectClubhouseCatalog(rotating, today).map((activity) => activity.id);
+  // Semaine du lundi 20 au dimanche 26 juillet 2026 : une seule sélection.
+  for (const day of ["2026-07-21", "2026-07-22", "2026-07-23", "2026-07-24", "2026-07-26"]) {
+    assert.deepEqual(ids(day), ids("2026-07-20"), day);
+  }
+  assert.notDeepEqual(ids("2026-07-27"), ids("2026-07-26"));
+});
+
 test("deux jours protégés gardent une série personnelle sans punition brutale", () => {
   const protectedStreak = calculateProtectedClubhouseStreak(
     ["2026-07-24", "2026-07-22", "2026-07-20"],
