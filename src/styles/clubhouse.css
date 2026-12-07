@@ -1059,6 +1059,9 @@
 .multiplayer-game {
   width: 100%;
   align-content: start;
+  /* La disposition plateau + discussion dépend de la place réellement
+     disponible dans la fenêtre du jeu, pas de la largeur de l’écran. */
+  container-type: inline-size;
 }
 
 .multiplayer-game-picker {
@@ -1994,12 +1997,16 @@
   background: #d7f3ff;
 }
 
-@media (min-width: 700px) {
+@container (min-width: 620px) {
   .multiplayer-game__play-area {
     max-width: 730px;
     grid-template-columns: minmax(0, 1.15fr) minmax(270px, .85fr);
     align-items: start;
     gap: 16px;
+  }
+
+  .multiplayer-board--tic_tac_toe {
+    width: min(100%, 320px);
   }
 
   .game-chat {
@@ -2013,6 +2020,14 @@
 
   .multiplayer-game--naval_battle .game-chat__messages {
     max-height: 470px;
+  }
+}
+
+@media (min-width: 700px) {
+  /* Sur tablette, la fenêtre d’une partie s’élargit pour montrer le plateau
+     et la discussion côte à côte, avec des cases carrées et confortables. */
+  .clubhouse-modal:has(.multiplayer-game__play-area) {
+    width: min(100%, 760px);
   }
 
   .multiplayer-game-picker {

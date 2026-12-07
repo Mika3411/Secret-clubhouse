@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
+import { mobileAppVersion } from "../mobile-app-version";
 import { Bell } from "@phosphor-icons/react/Bell";
 import { CaretRight } from "@phosphor-icons/react/CaretRight";
 import { ChatCircleDots } from "@phosphor-icons/react/ChatCircleDots";
@@ -1179,7 +1180,7 @@ export function ParentDashboard({ activeSection, onChangeSection, parentName, fa
               {!Capacitor.isNativePlatform() && (
                 <a className="parent-apk-entry" href="/downloads/Secret-Clubhouse.apk" download="Secret-Clubhouse.apk">
                   <span><DownloadSimple size={23} weight="bold" /></span>
-                  <span><strong>Installer sur Android</strong><small>Version 1.14 · application Android</small></span>
+                  <span><strong>Installer sur Android</strong><small>Version {mobileAppVersion} · application Android</small></span>
                   <span className="parent-apk-badge">APK</span>
                   <CaretRight size={18} weight="bold" aria-hidden="true" />
                 </a>
