@@ -174,6 +174,7 @@ export const aipdActions = Object.freeze([
     evidence: Object.freeze([
       "docs/a08-checklist-configuration-production-2026-07-23.md",
       "docs/a08-verification-publique-2026-07-25.md",
+      "docs/a08-verification-render-2026-12-08.md",
       "server/verify-production-deployment.js",
       "server/production-deployment-verification.test.js",
     ]),

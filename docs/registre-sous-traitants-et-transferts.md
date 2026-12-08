@@ -60,6 +60,8 @@ Pièces regroupées attendues :
 
 Le réglage `region: frankfurt` de `render.yaml` ne prouve pas la région d’une ressource existante. A08 a observé des ressources encore en Oregon ; D1 ne peut donc pas être fermé sur le seul Blueprint.
 
+Le 8 décembre 2026, une lecture de l’API Render a confirmé que le service web `secret-clubhouse` et la base `secret-clubhouse-db` sont en Oregon (États-Unis). Le responsable a décidé de conserver cette région et de traiter l’hébergement comme un transfert vers les États-Unis encadré par le DPA Render (cadre UE–États-Unis lorsqu’il s’applique, sinon clauses contractuelles types). L’archivage du DPA applicable au compte et de la fiche DPF datée reste à faire pour fermer D1 (voir `docs/a08-verification-render-2026-12-08.md`).
+
 ## 5. Dossier D2 — Cloudflare STUN/TURN
 
 La revue publique et technique du 24 juillet 2026 est consignée dans `docs/d2-cloudflare-turn-review-2026-07-24.md`. Elle confirme le rôle de sous-traitant prévu par l’accord Self-Serve et le DPA, les CCT, les données techniques annoncées par Realtime TURN et les mesures de minimisation du prototype. Le responsable a confirmé séparément la création de l’application TURN et le stockage des deux secrets dans Render, sans les communiquer.

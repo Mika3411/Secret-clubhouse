@@ -58,6 +58,7 @@ import { PublicHttpError, safeHttpErrorResponse } from "./http-errors.js";
 import { privacySafeNotificationPayload } from "./notifications/notification-privacy.js";
 import { initializeWebPushNotifications } from "./notifications/web-push-initialization.js";
 import { retentionPolicy } from "./retention/policy.js";
+import { isInProcessRetentionEnabled, startRetentionScheduler } from "./retention/scheduler.js";
 import { buildClubhouseState, selectClubhouseCatalog } from "./clubhouse-progress.js";
 import {
   authenticateSessionRequest,
@@ -6643,6 +6644,12 @@ export async function startServer() {
       "delete from native_call_action_tokens where control_expires_at<now()-interval '1 day'",
     ).catch((error) => console.error("Nettoyage des jetons d’appel natifs impossible.", error));
   }, 60 * 60 * 1000);
+  const retentionScheduler = isInProcessRetentionEnabled(process.env)
+    ? startRetentionScheduler({ pool, logger: console })
+    : null;
+  console.log(retentionScheduler
+    ? "Purge de conservation quotidienne intégrée au service : active."
+    : "Purge de conservation intégrée désactivée (RETENTION_IN_PROCESS).");
   loginRateLimitCleanup.unref();
   staleCallCleanup.unref();
   nativeActionCleanup.unref();
@@ -6654,6 +6661,7 @@ export async function startServer() {
     clearInterval(loginRateLimitCleanup);
     clearInterval(staleCallCleanup);
     clearInterval(nativeActionCleanup);
+    retentionScheduler?.stop();
   });
   return server;
 }
