@@ -19,7 +19,7 @@ export const parentPrivacyPolicy = Object.freeze({
     "Secret Clubhouse est un service familial privé : aucun profil public, aucune publicité et aucune vente de données.",
     "Le parent crée les profils enfants, approuve les contacts extérieurs à la famille et règle les protections. Les frères et sœurs d’une même famille reçoivent automatiquement une conversation privée, sans demande. Le tableau de bord parent n’affiche pas le contenu des conversations entre enfants.",
     "Le serveur chiffre le texte, le nom, le type et les octets des médias, ainsi que les offres, réponses et candidats ICE des appels, en AES-256-GCM avant leur écriture dans PostgreSQL. Il les déchiffre seulement après l’autorisation du participant ; il ne s’agit pas d’un chiffrement de bout en bout.",
-    "Le Blueprint demande désormais la région Render de Francfort pour toute nouvelle ressource. Comme Render ne déplace pas une ressource existante, l’instance de production créée auparavant reste déclarée par prudence comme susceptible d’être en Oregon jusqu’à vérification ou migration. Les accès support, sauvegardes et sous-traitants ultérieurs peuvent aussi entraîner des traitements hors EEE.",
+    "Le service et sa base PostgreSQL sont hébergés par Render dans la région Oregon, aux États-Unis (constat du 8 décembre 2026). Ce transfert hors de l’Union européenne est encadré par le DPA de Render. Les accès support, sauvegardes et sous-traitants ultérieurs peuvent aussi entraîner des traitements hors EEE.",
   ],
   dataCategories: [
     {
@@ -79,7 +79,7 @@ export const parentPrivacyPolicy = Object.freeze({
     {
       name: "Render Services, Inc.",
       role: "Hébergement de l’application, de l’API et de l’offre PostgreSQL managée, y compris ses sauvegardes techniques et journaux d’infrastructure. PostgreSQL est ici un logiciel et un service Render, pas un second sous-traitant contractuel.",
-      location: "Francfort est imposé aux nouvelles ressources. La région des ressources de production existantes doit être vérifiée dans Render ; à défaut de preuve ou de migration, l’Oregon reste l’hypothèse conservatrice.",
+      location: "Région Oregon, États-Unis, pour le service web et PostgreSQL de production (vérifié le 8 décembre 2026). Francfort reste la région demandée pour toute nouvelle ressource.",
       url: "https://render.com/dpa",
       label: "DPA de Render",
     },
@@ -113,7 +113,7 @@ export const parentPrivacyPolicy = Object.freeze({
     },
   ],
   transfers: [
-    "Le Blueprint impose Francfort aux nouvelles ressources Render. Ce réglage ne déplace pas les ressources existantes : tant que leur région n’est pas vérifiée dans le tableau de bord ou qu’une migration n’est pas achevée, un hébergement principal en Oregon reste possible et est traité comme un transfert vers les États-Unis.",
+    "L’hébergement principal Render (service web et PostgreSQL) est situé en Oregon, aux États-Unis, ce qui constitue un transfert vers les États-Unis. Le Blueprint demande Francfort pour les nouvelles ressources, mais ce réglage ne déplace pas les ressources existantes.",
     "Le DPA Render prévoit le cadre de protection des données UE–États-Unis lorsqu’il s’applique et, à défaut, les clauses contractuelles types de la Commission européenne. Le DPA Cloudflare et les conditions Firebase prévoient également des clauses contractuelles types pour les transferts concernés. L’applicabilité de chaque contrat, ses annexes et son acceptation par le titulaire du compte doivent être archivées.",
     "Cloudflare TURN fonctionne sur un réseau mondial ; FCM est un service mondial ; APNs et le service Web Push choisi par le navigateur peuvent aussi traiter hors EEE. Les notifications sont facultatives, chiffrées pendant leur remise et limitées à un jeton, des identifiants opaques et un texte générique. Le consentement aux notifications ne remplace pas la garantie requise pour un transfert international.",
     "Le statut exact d’Apple pour APNs et des services Web Push imposés par les navigateurs doit être confirmé contractuellement avant leur activation générale : les conditions publiques consultées ne suffisent pas, à elles seules, à prouver un accord de sous-traitance conforme à l’article 28 pour chaque scénario.",
@@ -234,7 +234,7 @@ export const childPrivacyCards = Object.freeze([
   {
     icon: "globe",
     title: "Où sont gardées les données ?",
-    text: "Les nouveaux serveurs sont prévus à Francfort, en Allemagne. L’ancienne installation peut rester aux États-Unis jusqu’à son déplacement. Les appels et notifications peuvent passer par d’autres pays avec seulement les informations techniques nécessaires.",
+    text: "Les serveurs de Secret Clubhouse sont aux États-Unis, chez un hébergeur qui doit protéger tes données comme en Europe. Les appels et notifications peuvent passer par d’autres pays avec seulement les informations techniques nécessaires.",
   },
   {
     icon: "clock",

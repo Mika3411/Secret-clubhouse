@@ -2,7 +2,7 @@
 
 Version applicable : 3 décembre 2026.
 
-Cette politique applique le principe de limitation de la conservation. PostgreSQL porte les échéances utiles dans les colonnes `expires_at`, `retention_until` ou `inactive_after`. Le Cron Job Render `secret-clubhouse-retention` exécute `npm run retention:purge` chaque jour à 03:17 UTC. La purge est transactionnelle, protégée par un verrou PostgreSQL et consignée dans `retention_runs`.
+Cette politique applique le principe de limitation de la conservation. PostgreSQL porte les échéances utiles dans les colonnes `expires_at`, `retention_until` ou `inactive_after`. Depuis le 8 décembre 2026, le service web exécute lui-même la purge (`server/retention/scheduler.js`) 10 minutes après chaque démarrage puis toutes les 24 heures, car aucun Cron Job Render n’était provisionné. Le Cron Job `secret-clubhouse-retention` du Blueprint (`npm run retention:purge`, 03:17 UTC) reste possible ; il peut alors être combiné avec `RETENTION_IN_PROCESS=false`. La purge est transactionnelle, protégée par un verrou PostgreSQL et consignée dans `retention_runs`.
 
 ## Durées
 
@@ -51,7 +51,7 @@ Les durées sont des maxima opérationnels. Une suppression explicite de profil 
 
 ## Exploitation et contrôle
 
-- Le Cron Job doit rester relié à la même `DATABASE_URL` que le service web.
+- Le Cron Job, s’il est créé, doit rester relié à la même `DATABASE_URL` que le service web.
 - Un échec de purge fait échouer le job Render et n’enregistre pas de succès partiel.
 - Le champ JSON `retention_runs.deleted_counts` donne le nombre de lignes supprimées par catégorie sans contenir de donnée utilisateur.
 - Toute nouvelle table contenant une donnée personnelle doit déclarer son point de départ, son délai, sa dépendance de suppression et son test avant mise en production.
